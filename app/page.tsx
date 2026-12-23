@@ -36,7 +36,7 @@ export default async function Home() {
             Invoice Ingester
           </p>
           <h1 className="mt-4 text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">
-            Invoices you have already paid, turned into answers.
+            All your invoices, turned into answers
           </h1>
           {/*
             One line, because the diagram beside it already shows the pipeline

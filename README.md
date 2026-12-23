@@ -4,7 +4,7 @@ Drop in the invoices you have already paid and the contracts behind them. It rea
 
 **Live:** [invoice-ingester.vercel.app](https://invoice-ingester.vercel.app). The home page is open, and **Try the demo** on the sign in page opens the whole app, read only, on invented invoices and contracts. Changing anything needs the owner's password.
 
-![The home page: invoices you have already paid, turned into answers](docs/screenshots/home.png)
+![The home page: all your invoices, turned into answers](docs/screenshots/home.png)
 
 ## The two questions
 
