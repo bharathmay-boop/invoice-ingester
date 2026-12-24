@@ -75,6 +75,7 @@ before(async () => {
       content_type text NOT NULL,
       status text NOT NULL DEFAULT 'reviewed',
       digest text NOT NULL UNIQUE,
+      extraction jsonb,
       other_terms jsonb NOT NULL DEFAULT '[]',
       effective_from date,
       effective_to date,

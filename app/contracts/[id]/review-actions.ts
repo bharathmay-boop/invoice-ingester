@@ -56,7 +56,7 @@ export async function confirmContract(
   if (vendorChoice === "new" && !vendorName) {
     return { ok: false, message: "A new supplier needs a name." };
   }
-  if (taxId && !["gstin", "vat", "ein"].includes(taxIdKind)) {
+  if (vendorChoice === "new" && taxId && !["gstin", "vat", "ein"].includes(taxIdKind)) {
     return { ok: false, message: "Say what kind of tax number that is." };
   }
 
@@ -168,7 +168,9 @@ export async function amendRate(
 
   const itemId = String(form.get("itemId") ?? "");
   const newItemName = String(form.get("newItemName") ?? "").trim();
-  const rate = Number(String(form.get("rate") ?? ""));
+  const typed = String(form.get("rate") ?? "").trim();
+  // Number("") is 0, which would confirm the thing as free.
+  const rate = typed ? Number(typed) : NaN;
   const unit = String(form.get("unit") ?? "").trim();
 
   if (!Number.isFinite(rate) || rate < 0) {

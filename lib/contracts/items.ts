@@ -26,7 +26,7 @@ export async function applyDecisions(
   raw: string[],
 ): Promise<ResolveResult> {
   for (const entry of raw) {
-    let decision: { rateId?: unknown; choice?: unknown; name?: unknown; explicit?: unknown };
+    let decision: { rateId?: unknown; choice?: unknown; name?: unknown; explicit?: unknown; rate?: unknown; unit?: unknown };
     try {
       decision = JSON.parse(entry);
     } catch {
@@ -36,6 +36,19 @@ export async function applyDecisions(
     const name = typeof decision.name === "string" ? decision.name.trim() : "";
     if (typeof rateId !== "string" || !UUID.test(rateId) || typeof choice !== "string") {
       return { ok: false, message: UNREADABLE };
+    }
+    // The figure and unit on screen, saved or not (#308).
+    if (typeof decision.rate === "string") {
+      const rate = Number(decision.rate);
+      if (!decision.rate.trim() || !Number.isFinite(rate) || rate < 0) {
+        const { rows } = await client.query("SELECT printed_name FROM contract_rate WHERE id = $1", [rateId]);
+        return { ok: false, message: `Enter a rate for ${rows[0]?.printed_name ?? "every line"}.` };
+      }
+      const unit = typeof decision.unit === "string" ? decision.unit.trim() : "";
+      await client.query(
+        "UPDATE contract_rate SET rate = $3, unit = NULLIF($4, '') WHERE id = $1 AND contract_id = $2",
+        [rateId, contractId, rate, unit],
+      );
     }
     // A row nobody touched shows "New item" and its printed name only because
     // that is what an unmatched row defaults to. Treating that as a decision

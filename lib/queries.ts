@@ -358,11 +358,11 @@ export async function getContract(id: string) {
 }
 
 /** Suppliers to pick from when confirming a contract, most used first. */
-export function listVendorChoices(): Promise<{ id: string; name: string }[]> {
-  return query<{ id: string; name: string }>(
-    `SELECT v.id, v.name FROM vendor v
+export function listVendorChoices(): Promise<{ id: string; name: string; tax_id: string | null }[]> {
+  return query<{ id: string; name: string; tax_id: string | null }>(
+    `SELECT v.id, v.name, v.tax_id FROM vendor v
      LEFT JOIN invoice i ON i.vendor_id = v.id
-     GROUP BY v.id, v.name
+     GROUP BY v.id, v.name, v.tax_id
      ORDER BY count(i.id) DESC, v.name`,
   );
 }

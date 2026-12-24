@@ -33,12 +33,12 @@ const reply = (over: Record<string, unknown> = {}) => ({
   contract: { ...contract, ...over },
 });
 
-test("a rate with no dates of its own takes the contract's", () => {
+test("a rate with no dates of its own is left for the confirmed period", () => {
   const result = parseContractResponse(reply());
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(result.contract.rates[0].effective_from, "2025-04-01");
-  assert.equal(result.contract.rates[0].effective_to, "2026-03-31");
+  assert.equal(result.contract.rates[0].effective_from, rate.effective_from ?? null);
+  assert.equal(result.contract.rates[0].effective_to, rate.effective_to ?? null);
 });
 
 test("a rate keeps its own dates over the contract's", () => {
@@ -50,7 +50,7 @@ test("a rate keeps its own dates over the contract's", () => {
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.contract.rates[0].effective_from, "2025-10-01");
-  assert.equal(result.contract.rates[0].effective_to, "2026-03-31");
+  assert.equal(result.contract.rates[0].effective_to, null);
 });
 
 test("a rate that ends up with no date at all is kept, undated", () => {
