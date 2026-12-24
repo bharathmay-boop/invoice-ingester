@@ -115,3 +115,16 @@ test("a void invoice leaves spend and findings, and restore brings it back as it
   assert.equal((await row(id)).status, "needs_review");
   assert.equal(await life!.changeInvoice(id, "restore"), false);
 });
+
+test("voiding takes an invoice out of spend and restoring puts it back", { skip }, async () => {
+  const id = await invoice();
+  const spend = async () => {
+    const [{ vendor_id }] = await db!.query<{ vendor_id: string }>("SELECT vendor_id FROM invoice WHERE id = $1", [id]);
+    return (await lists!.getVendor(vendor_id))!.spends.reduce((sum, s) => sum + s.spend, 0);
+  };
+  assert.equal(await spend(), 100);
+  await life!.changeInvoice(id, "void");
+  assert.equal(await spend(), 0);
+  await life!.changeInvoice(id, "restore");
+  assert.equal(await spend(), 100);
+});

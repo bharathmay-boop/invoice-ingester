@@ -27,7 +27,7 @@ export function listVendors(): Promise<VendorRow[]> {
   return query<VendorRow>(`
     SELECT v.id, v.name, v.tax_id, v.tax_id_kind,
            coalesce(i.currency, 'INR') AS currency,
-           count(i.id) FILTER (WHERE i.status <> 'void')::int     AS invoice_count,
+           count(i.id)::int                                       AS invoice_count,
            count(i.id) FILTER (WHERE i.status = 'needs_review')::int AS needs_review,
            coalesce(sum(i.total) FILTER (WHERE ${CONFIRMED}), 0)::float AS spend
     FROM vendor v
@@ -51,7 +51,7 @@ export async function getVendor(id: string): Promise<VendorDetail | null> {
   const rows = await query<VendorDetail>(
     `
     SELECT v.id, v.name, v.tax_id, v.tax_id_kind, v.address,
-           count(i.id) FILTER (WHERE i.status <> 'void')::int     AS invoice_count,
+           count(i.id)::int                                       AS invoice_count,
            count(i.id) FILTER (WHERE i.status = 'needs_review')::int AS needs_review,
            (
              SELECT coalesce(
