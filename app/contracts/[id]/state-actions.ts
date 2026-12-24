@@ -8,6 +8,7 @@ import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { callWorker } from "@/lib/contracts/cron.ts";
 import { reclaimStale, removeFailed, requeue, waitingCount } from "@/lib/contracts/queue.ts";
 import { isUuid } from "@/lib/invoices/filter.ts";
+import { reopenContract } from "@/lib/contracts/reopen.ts";
 
 export type StateResult = { message: string } | null;
 
@@ -35,4 +36,12 @@ export async function contractStateAction(_previous: StateResult, form: FormData
   }
   revalidatePath("/contracts", "layout");
   return { message: intent === "retry" ? "Back in the queue." : "The reader has been asked to carry on." };
+}
+
+export async function reopenContractAction(form: FormData): Promise<void> {
+  const jar = await cookies();
+  if (!(await isValidSession(jar.get(sessionCookie.name)?.value))) return;
+  const id = String(form.get("contractId"));
+  if (!isUuid(id) || !(await reopenContract(id))) return;
+  for (const path of ["/contracts", "/findings", "/invoices"]) revalidatePath(path, "layout");
 }

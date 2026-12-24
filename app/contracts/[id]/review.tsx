@@ -40,6 +40,7 @@ type Props = {
   blobUrl: string;
   pageNote: "scan" | "unmatched" | null;
   vendors: { id: string; name: string; tax_id: string | null }[];
+  chosenVendorId: string | null;
   suggested: { name: string; address: string | null; taxId: string | null; taxIdKind: string | null };
   period: { from: string | null; to: string | null };
   rates: Rate[];
@@ -80,6 +81,7 @@ export function ContractReview({
   blobUrl,
   pageNote,
   vendors,
+  chosenVendorId,
   suggested,
   period,
   rates,
@@ -143,7 +145,7 @@ export function ContractReview({
               <select
                 id="vendorId"
                 name="vendorId"
-                defaultValue={defaultVendorId(vendors, suggested.name)}
+                defaultValue={chosenVendorId ?? defaultVendorId(vendors, suggested.name)}
                 className="border-input bg-background h-9 rounded-md border px-3 text-sm"
               >
                 {vendors.map((vendor) => (

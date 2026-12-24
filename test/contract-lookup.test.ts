@@ -84,6 +84,8 @@ before(async () => {
     )`);
   await db.query(`
     CREATE TABLE contract_rate (
+      from_period_start boolean NOT NULL DEFAULT false,
+      from_period_end boolean NOT NULL DEFAULT false,
       id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
       contract_id uuid NOT NULL REFERENCES contract (id) ON DELETE CASCADE,
       vendor_id uuid REFERENCES vendor (id),

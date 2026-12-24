@@ -49,6 +49,8 @@ export async function applyReview(
      SET vendor_id = $2,
          effective_from = COALESCE(effective_from, $3::date),
          effective_to = COALESCE(effective_to, NULLIF($4, '')::date),
+         from_period_start = effective_from IS NULL,
+         from_period_end = effective_to IS NULL,
          reviewed = true
      WHERE contract_id = $1`,
     [contractId, vendorId, from, to],
