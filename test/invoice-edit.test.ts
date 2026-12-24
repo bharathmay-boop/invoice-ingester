@@ -63,3 +63,36 @@ test("a correction changes the same invoice, keeps the item, and can clear the d
   assert.equal(await update!.getEditable(i.id), null);
   assert.equal((await update!.updateInvoice(i.id, editable, 1, thresholds)).ok, false);
 });
+
+test("an edit keeps match questions, tells identical descriptions apart and remembers unread taxes", { skip }, async () => {
+  const [v] = await db!.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('Gamma','gamma') RETURNING id");
+  const [i] = await db!.query<{ id: string }>(
+    `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status)
+     VALUES ($1,'G-1','2026-04-01',30,30,'needs_review') RETURNING id`,
+    [v.id],
+  );
+  const [other] = await db!.query<{ id: string }>(
+    "INSERT INTO item (canonical_name, normalized_name) VALUES ('Other','other') RETURNING id",
+  );
+  const line = async (price: number) =>
+    (await db!.query<{ id: string }>(
+      `INSERT INTO line_item (invoice_id, raw_description, quantity, unit_price, amount)
+       VALUES ($1,'Toner',1,$2,$2) RETURNING id`,
+      [i.id, price],
+    ))[0].id;
+  const cheap = await line(10);
+  const dear = await line(20);
+  await db!.query("INSERT INTO match_suggestion (line_item_id, item_id, score, decision) VALUES ($1,$2,0.5,'rejected')", [dear, other.id]);
+
+  const editable = (await update!.getEditable(i.id))!;
+  assert.equal(editable.taxes_read, false);
+  const lines = editable.line_items.filter((l) => l.unit_price === 20);
+  await update!.updateInvoice(i.id, { ...editable, taxes_read: true, subtotal: 20, total: 20, line_items: lines }, 1, await match!.getThresholds());
+
+  const rows = await db!.query<{ id: string; decision: string }>(
+    `SELECT l.id, s.decision FROM line_item l LEFT JOIN match_suggestion s ON s.line_item_id = l.id WHERE l.invoice_id = $1`,
+    [i.id],
+  );
+  assert.deepEqual(rows, [{ id: dear, decision: "rejected" }]);
+  assert.notEqual(dear, cheap);
+});
