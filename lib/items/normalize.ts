@@ -66,5 +66,9 @@ export function normalize(description: string): string {
   // and the readable form of an item lives in item.canonical_name anyway.
   // A name made only of container words or symbols keeps itself. An empty key
   // would make every such product the same item.
-  return tokens.sort().join(" ") || description.toLowerCase().trim().replace(/\s+/g, " ");
+  return (
+    tokens.sort().join(" ") ||
+    flattened.split(/\s+/).filter(Boolean).sort().join(" ") ||
+    description.toLowerCase().trim()
+  );
 }
