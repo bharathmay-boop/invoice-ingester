@@ -12,7 +12,9 @@ export async function getEditable(id: string): Promise<ExtractedInvoice | null> 
   const [row] = await query<ExtractedInvoice>(
     `SELECT v.name AS vendor_name, v.address AS vendor_address, v.tax_id, v.tax_id_kind,
             i.invoice_number, to_char(i.invoice_date, 'YYYY-MM-DD') AS invoice_date, i.currency,
-            i.subtotal::float, i.taxes, i.adjustments, i.total::float, true AS taxes_read,
+            i.subtotal::float, i.taxes, i.adjustments, i.total::float, -- Not stored. Held, with no tax and nothing between subtotal and total, is
+            -- what an unreadable tax area leaves behind, so it is asked again.
+            NOT (i.status = 'needs_review' AND i.taxes = '[]'::jsonb AND i.subtotal = i.total) AS taxes_read,
             (SELECT coalesce(jsonb_agg(jsonb_build_object(
                       'description', l.raw_description, 'item_code', l.hsn_code,
                       'quantity', l.quantity::float, 'unit', l.unit,
@@ -26,12 +28,35 @@ export async function getEditable(id: string): Promise<ExtractedInvoice | null> 
   return row ?? null;
 }
 
+type OldLine = { id: string; raw_description: string; quantity: number; unit_price: number; amount: number };
+
+/**
+ * Which stored line each edited line is. Identical descriptions are told apart
+ * by their figures first, so removing one does not hand its item to another.
+ */
+export function pairLines(old: OldLine[], lines: ExtractedInvoice["line_items"]): (string | null)[] {
+  const left = [...old];
+  const ids: (string | null)[] = lines.map(() => null);
+  const passes: ((o: OldLine, l: ExtractedInvoice["line_items"][number]) => boolean)[] = [
+    (o, l) => o.quantity === l.quantity && o.unit_price === l.unit_price && o.amount === l.amount,
+    (o, l) => o.unit_price === l.unit_price,
+    () => true,
+  ];
+  for (const same of passes) {
+    lines.forEach((line, n) => {
+      if (ids[n]) return;
+      const at = left.findIndex((o) => o.raw_description === line.description && same(o, line));
+      if (at >= 0) ids[n] = left.splice(at, 1)[0].id;
+    });
+  }
+  return ids;
+}
+
 export type UpdateResult = { ok: true } | { ok: false; message: string };
 
 /**
- * Writes the corrected figures over the same invoice. Lines are written again,
- * and one whose description did not change keeps the item a person or the
- * matcher gave it and anything accepted about it.
+ * Writes the corrected figures over the same invoice, keeping every line whose
+ * description did not change.
  */
 export async function updateInvoice(
   id: string,
@@ -64,29 +89,29 @@ export async function updateInvoice(
         JSON.stringify(invoice.taxes), JSON.stringify(invoice.adjustments), invoice.total, status,
       ],
     );
-    const { rows: old } = await client.query<{
-      raw_description: string;
-      item_id: string | null;
-      accepted_tag: string | null;
-      accepted_impact: string | null;
-      accepted_at: Date | null;
-    }>(
-      "DELETE FROM line_item WHERE invoice_id = $1 RETURNING raw_description, item_id, accepted_tag, accepted_impact, accepted_at",
+    // A line that is still there is updated where it sits, so its item, its
+    // match question and anything accepted on it stay with it. Only a new or
+    // renamed line goes through matching.
+    const { rows: old } = await client.query<OldLine>(
+      `SELECT id, raw_description, quantity::float, unit_price::float, amount::float
+       FROM line_item WHERE invoice_id = $1 ORDER BY lower(raw_description), id`,
       [id],
     );
+    const kept = pairLines(old, invoice.line_items);
+    await client.query("DELETE FROM line_item WHERE invoice_id = $1 AND NOT (id = ANY($2::uuid[]))", [
+      id,
+      kept.filter(Boolean),
+    ]);
     await lockItemNames(client, invoice.line_items.map((l) => l.description));
-    for (const line of invoice.line_items) {
-      const { lineItemId } = await saveLine(client, id, line, thresholds, { demo: false });
-      const at = old.findIndex((o) => o.raw_description === line.description);
-      if (at < 0) continue;
-      const [kept] = old.splice(at, 1);
+    for (const [n, line] of invoice.line_items.entries()) {
+      if (!kept[n]) {
+        await saveLine(client, id, line, thresholds, { demo: false });
+        continue;
+      }
       await client.query(
-        `UPDATE line_item SET item_id = coalesce($2, item_id), accepted_tag = $3, accepted_impact = $4,
-                accepted_at = $5 WHERE id = $1`,
-        [lineItemId, kept.item_id, kept.accepted_tag, kept.accepted_impact, kept.accepted_at],
+        "UPDATE line_item SET hsn_code = $2, quantity = $3, unit = $4, unit_price = $5, amount = $6 WHERE id = $1",
+        [kept[n], line.item_code, line.quantity, line.unit, line.unit_price, line.amount],
       );
-      // Settled before, so it is not asked again.
-      if (kept.item_id) await client.query("DELETE FROM match_suggestion WHERE line_item_id = $1", [lineItemId]);
     }
     // Both suppliers: the one it left has one invoice fewer to disagree with.
     // Sorted, so two edits moving opposite ways cannot wait on each other.
