@@ -4,7 +4,9 @@ import { cookies } from "next/headers";
 import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { CONTRACT_READER_SECRET } from "@/lib/contracts/read.ts";
 import { describeSecret } from "@/lib/settings/store.ts";
-import { query } from "@/lib/db.ts";
+import { registerUpload } from "@/lib/contracts/queue.ts";
+import { callWorker } from "@/lib/contracts/cron.ts";
+import { del } from "@vercel/blob";
 import { MAX_CONTRACT_BYTES } from "@/lib/contracts/limits.ts";
 import { track } from "@/lib/analytics/server.ts";
 
@@ -71,17 +73,12 @@ export async function POST(request: NextRequest) {
         // invoice_number); a contract has no such pair, so the same file
         // dropped twice is recognised by being the same file.
         //
-        // ON CONFLICT DO NOTHING rather than an error: dropping a folder that
-        // happens to contain one you already have is an ordinary mistake, and
-        // the screen shows it once either way.
-        const inserted = await query<{ id: string }>(
-          `INSERT INTO contract (title, blob_url, content_type, digest, status)
-           VALUES ($1, $2, 'application/pdf', $3, 'queued')
-           ON CONFLICT (digest) DO NOTHING
-           RETURNING id`,
-          [sent.name, blob.url, sent.digest],
-        );
-        await track("contract_queued", { duplicate: inserted.length === 0 });
+        const { kind, discard } = await registerUpload(sent.name, blob.url, sent.digest);
+        if (discard) await del(discard).catch(() => console.error("contract_blob_delete_failed", discard));
+        // Started from here as well as from the browser: this callback can
+        // arrive after the browser's nudge found nothing waiting.
+        if (kind !== "duplicate") callWorker(request.nextUrl.origin);
+        await track("contract_queued", { duplicate: kind === "duplicate" });
       },
     });
 
