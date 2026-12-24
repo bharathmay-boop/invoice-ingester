@@ -46,7 +46,9 @@ before(async () => {
     unit_price numeric(14,4) NOT NULL DEFAULT 0,
     amount numeric(14,2) NOT NULL DEFAULT 0,
     item_id uuid REFERENCES item (id),
-    variance_tag text)`);
+    variance_tag text,
+    finding_open boolean GENERATED ALWAYS AS (
+      variance_tag IS NOT NULL AND variance_tag <> 'matches_contract') STORED)`);
 });
 
 beforeEach(async () => {

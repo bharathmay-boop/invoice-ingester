@@ -42,7 +42,7 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
   const dated = formatDate(invoice.invoice_date);
 
   const blocking = invoice.lines.filter((line) =>
-    (HOLDS_INVOICE as readonly string[]).includes(line.variance_tag ?? ""),
+    line.finding_open && (HOLDS_INVOICE as readonly string[]).includes(line.variance_tag ?? ""),
   );
   const state = stateOf({ ...invoice, blocking: blocking.length });
   const sentences: Record<InvoiceState, () => string | Promise<string>> = {
@@ -149,6 +149,7 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
                     {flagged && tag ? (
                       <Link href={`/findings/${line.id}`} className="text-xs underline underline-offset-4">
                         {tag.label}
+                        {!line.finding_open && ", accepted"}
                       </Link>
                     ) : tag ? (
                       <span className="text-xs opacity-60">{tag.label}</span>

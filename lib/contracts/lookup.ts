@@ -47,7 +47,7 @@ export async function coverageFor(
      WHERE reviewed AND vendor_id = $1 AND item_id = $2
        AND effective_from <= $3::date
        AND (effective_to IS NULL OR effective_to >= $3::date)
-     ORDER BY effective_from DESC
+     ORDER BY effective_from DESC, id
      LIMIT 1`,
     [vendorId, itemId, invoiceDate],
   );

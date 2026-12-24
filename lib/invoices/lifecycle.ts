@@ -14,7 +14,7 @@ const CHANGE: Record<Intent, string> = {
   pay: `paid_on = $2::date
         WHERE id = $1 AND status = 'confirmed' AND paid_on IS NULL AND hold_reason IS NULL
           AND NOT EXISTS (SELECT 1 FROM line_item li
-                          WHERE li.invoice_id = $1 AND li.variance_tag = ANY($3::text[]))`,
+                          WHERE li.invoice_id = $1 AND li.finding_open AND li.variance_tag = ANY($3::text[]))`,
   unpay: `paid_on = NULL WHERE id = $1 AND status = 'confirmed' AND paid_on IS NOT NULL`,
   hold: `hold_reason = $2
          WHERE id = $1 AND status = 'confirmed' AND paid_on IS NULL AND hold_reason IS NULL`,

@@ -316,6 +316,7 @@ A finding holds an invoice when the line is billed above the contract, outside i
 Billed below does not hold. A finding that appears after payment does not undo the payment.
 A void invoice stays on record and is left out of spend, price history and findings.
 Ready and held are worked out from the stored columns and line tags, never stored.
+A finding can be accepted from its own screen. Accepted findings leave the list and stop holding the invoice; if a later check gives a different amount, it is open again.
 
 ## 9. Version two, contracts
 

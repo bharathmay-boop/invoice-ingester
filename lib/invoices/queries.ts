@@ -36,12 +36,11 @@ export function listInvoices(filter: InvoiceFilter, limit: number): Promise<Invo
             i.invoice_date, i.currency, i.total::float, i.status,
             i.blob_url, i.content_type, i.first_page,
             (SELECT count(*)::int FROM line_item li
-             WHERE li.invoice_id = i.id
-               AND li.variance_tag IS NOT NULL
-               AND li.variance_tag <> 'matches_contract') AS findings,
+             WHERE li.invoice_id = i.id AND li.finding_open) AS findings,
             i.paid_on, i.hold_reason,
             (SELECT count(*)::int FROM line_item li
-             WHERE li.invoice_id = i.id AND li.variance_tag = ANY($5::text[])) AS blocking
+             WHERE li.invoice_id = i.id AND li.finding_open
+               AND li.variance_tag = ANY($5::text[])) AS blocking
      FROM invoice i JOIN vendor v ON v.id = i.vendor_id
      WHERE ($1::uuid IS NULL OR i.vendor_id = $1)
        AND ($2::date IS NULL OR i.invoice_date >= $2)
@@ -62,6 +61,7 @@ export type InvoiceLine = {
   item_id: string | null;
   item_name: string | null;
   variance_tag: string | null;
+  finding_open: boolean;
 };
 
 export type InvoiceDetail = {
@@ -102,7 +102,7 @@ export async function getInvoice(id: string): Promise<InvoiceDetail | null> {
   const lines = await query<InvoiceLine>(
     `SELECT li.id, li.raw_description, li.quantity::float, li.unit,
             li.unit_price::float, li.amount::float, li.item_id,
-            it.canonical_name AS item_name, li.variance_tag
+            it.canonical_name AS item_name, li.variance_tag, li.finding_open
      FROM line_item li LEFT JOIN item it ON it.id = li.item_id
      WHERE li.invoice_id = $1
      ORDER BY lower(li.raw_description), li.id`,

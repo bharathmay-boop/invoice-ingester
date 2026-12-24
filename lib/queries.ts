@@ -422,8 +422,7 @@ export function listFindings(tag?: string): Promise<FindingRow[]> {
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
      LEFT JOIN item it ON it.id = li.item_id
-     WHERE li.variance_tag IS NOT NULL
-       AND li.variance_tag <> 'matches_contract'
+     WHERE li.finding_open
        AND i.status <> 'void'
        AND ($1::text IS NULL OR li.variance_tag = $1)
      ORDER BY abs(coalesce(li.variance_impact, 0)) DESC, i.invoice_date DESC`,
@@ -440,7 +439,7 @@ export function findingTotals(): Promise<
             coalesce(sum(li.variance_impact), 0)::float AS total,
             count(*)::int AS lines
      FROM line_item li JOIN invoice i ON i.id = li.invoice_id
-     WHERE li.variance_tag IS NOT NULL AND li.variance_tag <> 'matches_contract'
+     WHERE li.finding_open
        AND i.status <> 'void'
      GROUP BY i.currency, li.variance_tag
      ORDER BY i.currency, abs(coalesce(sum(li.variance_impact), 0)) DESC`,
@@ -452,12 +451,18 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
   source_page: number | null;
   source_quote: string | null;
   contract_id: string | null;
+  invoice_status: string;
+  accepted_at: Date | null;
+  finding_open: boolean;
 }) | null> {
   const rows = await query<FindingRow & {
     contract_title: string | null;
     source_page: number | null;
     source_quote: string | null;
     contract_id: string | null;
+    invoice_status: string;
+    accepted_at: Date | null;
+    finding_open: boolean;
   }>(
     `SELECT li.id AS line_id, i.id AS invoice_id, i.invoice_number, i.invoice_date,
             v.id AS vendor_id, v.name AS vendor_name,
@@ -466,7 +471,8 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
             li.variance_tag, li.variance_contracted::float, li.variance_impact::float,
             li.variance_reason,
             c.title AS contract_title, c.id AS contract_id,
-            r.source_page, r.source_quote
+            r.source_page, r.source_quote,
+            i.status AS invoice_status, li.accepted_at, li.finding_open
      FROM line_item li
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
@@ -477,6 +483,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
           AND (r.effective_to IS NULL OR r.effective_to >= i.invoice_date)
      LEFT JOIN contract c ON c.id = r.contract_id
      WHERE li.id = $1
+     ORDER BY r.effective_from DESC, r.id
      LIMIT 1`,
     [lineId],
   );
@@ -487,7 +494,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
 export function countFindings(): Promise<{ n: number }[]> {
   return query<{ n: number }>(
     `SELECT count(*)::int AS n FROM line_item li JOIN invoice i ON i.id = li.invoice_id
-     WHERE li.variance_tag IS NOT NULL AND li.variance_tag <> 'matches_contract'
+     WHERE li.finding_open
        AND i.status <> 'void'`,
   );
 }

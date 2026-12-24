@@ -128,3 +128,20 @@ test("voiding takes an invoice out of spend and restoring puts it back", { skip 
   await life!.changeInvoice(id, "restore");
   assert.equal(await spend(), 100);
 });
+
+test("accepting a finding releases the invoice, until the answer changes", { skip }, async () => {
+  const { setAccepted } = await import("../lib/contracts/accept.ts");
+  const id = await invoice("confirmed", "billed_above_contract");
+  const [line] = await db!.query<{ id: string }>("SELECT id FROM line_item WHERE invoice_id = $1", [id]);
+  await db!.query("UPDATE line_item SET variance_impact = 20 WHERE id = $1", [line.id]);
+  const open = (await lists!.countFindings())[0].n;
+
+  assert.equal(await setAccepted(line.id, true), true);
+  assert.equal(await setAccepted(line.id, true), false);
+  assert.equal((await lists!.countFindings())[0].n, open - 1);
+  assert.equal(await life!.changeInvoice(id, "pay", "2026-04-05"), true);
+
+  // A re-check that finds more than what was accepted asks again.
+  await db!.query("UPDATE line_item SET variance_impact = 45 WHERE id = $1", [line.id]);
+  assert.equal((await lists!.countFindings())[0].n, open);
+});
