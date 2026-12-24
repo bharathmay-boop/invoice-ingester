@@ -124,3 +124,9 @@ test("an edit keeps match questions, tells identical descriptions apart and reme
   assert.deepEqual(rows, [{ id: dear, decision: "rejected" }]);
   assert.notEqual(dear, cheap);
 });
+
+test("an edit takes the re-check lock before it touches a line", async () => {
+  const source = await readFile(new URL("../lib/invoices/update.ts", import.meta.url), "utf8");
+  const lock = source.indexOf("await lockVendorCheck(");
+  assert.ok(lock > 0 && lock < source.indexOf("DELETE FROM line_item"));
+});
