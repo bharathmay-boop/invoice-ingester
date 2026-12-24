@@ -5,7 +5,12 @@ import { query } from "@/lib/db.ts";
 import { upgradeStoredInvoice } from "@/lib/extract/stored.ts";
 import { originalHref, originalSrc } from "@/lib/original.ts";
 import type { ExtractedInvoice } from "@/lib/extract/schema.ts";
-import { describeDiscrepancy, isValidityWarning, type Discrepancy } from "@/lib/extract/validate.ts";
+import {
+  DEFAULT_TOLERANCE_RUPEES,
+  describeDiscrepancy,
+  type Discrepancy,
+} from "@/lib/extract/validate.ts";
+import { getSetting } from "@/lib/settings/store.ts";
 import { ReviewForm } from "./review-form.tsx";
 import { SavedNotice } from "../../saved-notice.tsx";
 import { savedFrom } from "@/lib/save-ack.ts";
@@ -55,6 +60,7 @@ export default async function Review({
   // not exist then. Brought up to the current shape here rather than left to
   // every screen that touches it.
   draft.extracted = upgradeStoredInvoice(draft.extracted);
+  const tolerance = (await getSetting<number>("rounding_tolerance")) ?? DEFAULT_TOLERANCE_RUPEES;
 
   // The next draft from the same file, so a batch can be walked without going
   // back to the upload list between invoices.
@@ -144,7 +150,7 @@ export default async function Review({
         <div>
           <h2 className="text-sm font-medium">Extracted</h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            Everything here is editable. Nothing is stored until you save.
+            Kept as a draft until you save it. It counts in your spend from then.
           </p>
           {readBy(draft.extraction_meta, draft.is_demo) && (
             <p className="text-muted-foreground mt-1 text-xs">{readBy(draft.extraction_meta, draft.is_demo)}</p>
@@ -156,10 +162,12 @@ export default async function Review({
             <ReviewForm
               draftId={draft.id}
               initial={draft.extracted}
-              problems={draft.discrepancies
-                .filter((d) => !isValidityWarning(d))
-                .map(describeDiscrepancy)}
-              warnings={draft.discrepancies.filter(isValidityWarning).map(describeDiscrepancy)}
+              tolerance={tolerance}
+              // Only what the figures cannot say for themselves: the screen
+              // recomputes the rest as they are corrected.
+              notes={draft.discrepancies
+                .filter((d) => d.check === "repeated_in_file" || d.check === "already_saved")
+                .map((d) => describeDiscrepancy(d))}
               nextHref={next ? `/review/${next.id}` : null}
             />
             </fieldset>

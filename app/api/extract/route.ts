@@ -212,7 +212,7 @@ export async function POST(request: NextRequest) {
         id: ids[i],
         firstPage: found.first_page,
         summary: discrepancies.length
-          ? `${found.invoice.invoice_number}: ${discrepancies.map(describeDiscrepancy).join(" ")}`
+          ? `${found.invoice.invoice_number}: ${discrepancies.map((d) => describeDiscrepancy(d)).join(" ")}`
           : `${found.invoice.vendor_name}, ${found.invoice.invoice_number}, ${found.invoice.line_items.length} line items. The figures add up.`,
       })),
       overLimit: drafts.length > MAX_INVOICES_PER_FILE,
