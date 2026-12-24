@@ -1,17 +1,17 @@
 import "server-only";
 import { pool, query } from "../db.ts";
-import { HOLDS_INVOICE, loadTolerance, recomputeOn } from "./recompute.ts";
+import { loadTolerance, recomputeOn } from "./recompute.ts";
 
 /** What confirming a contract led to, for the sentence on its page. */
 export async function contractOutcome(contractId: string): Promise<{ invoices: number; findings: number }> {
   const [row] = await query<{ invoices: number; findings: number }>(
     `SELECT count(DISTINCT i.id)::int AS invoices,
-            count(*) FILTER (WHERE li.finding_open AND li.variance_tag = ANY($2))::int AS findings
+            count(*) FILTER (WHERE li.finding_open AND li.variance_tag <> 'matches_contract')::int AS findings
      FROM contract c
      JOIN invoice i ON i.vendor_id = c.vendor_id AND i.status <> 'void'
      JOIN line_item li ON li.invoice_id = i.id
      WHERE c.id = $1`,
-    [contractId, HOLDS_INVOICE],
+    [contractId],
   );
   return row;
 }
