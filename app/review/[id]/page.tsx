@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { sessionRole, sessionCookie } from "@/lib/auth.ts";
 import { query } from "@/lib/db.ts";
 import { upgradeStoredInvoice } from "@/lib/extract/stored.ts";
-import { originalHref, originalSrc } from "@/lib/original.ts";
+import { OriginalPane } from "../../original-pane.tsx";
 import type { ExtractedInvoice } from "@/lib/extract/schema.ts";
 import {
   DEFAULT_TOLERANCE_RUPEES,
@@ -82,10 +82,6 @@ export default async function Review({
   if (!role) notFound();
   const demo = role === "demo";
 
-  const original = originalSrc(draft.blob_url);
-  // The browser's PDF viewer opens at a page given in the fragment, so the
-  // invoice being reviewed is the one on screen.
-  const atPage = originalHref(draft.blob_url, draft.content_type, draft.first_page);
   const pages =
     draft.first_page && draft.last_page && draft.last_page > draft.first_page
       ? `pages ${draft.first_page} to ${draft.last_page}`
@@ -117,34 +113,12 @@ export default async function Review({
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <h2 className="text-sm font-medium">Original</h2>
-          <div className="border-border bg-muted/30 mt-3 overflow-hidden rounded-lg border">
-            {draft.content_type === "application/pdf" ? (
-              <object
-                // Keyed on the page: an <object> does not reload when only the
-                // fragment of its data changes.
-                key={atPage}
-                data={atPage}
-                type="application/pdf"
-                className="h-[70vh] w-full"
-                aria-label={`The original of ${draft.file_name}`}
-              >
-                <p className="p-6 text-sm">
-                  This browser will not display the PDF inline.{" "}
-                  <a href={atPage} className="underline">
-                    Open it in a new tab
-                  </a>
-                  .
-                </p>
-              </object>
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={original}
-                alt={`The original of ${draft.file_name}`}
-                className="max-h-[70vh] w-full object-contain"
-              />
-            )}
-          </div>
+          <OriginalPane
+            blobUrl={draft.blob_url}
+            contentType={draft.content_type}
+            firstPage={draft.first_page}
+            name={draft.file_name}
+          />
         </div>
 
         <div>

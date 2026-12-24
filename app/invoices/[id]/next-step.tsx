@@ -89,8 +89,14 @@ export function NextStep({
             <Link href={`/findings/${reviewLine}`}>Review the difference</Link>
           </Button>
         )}
+        {/* Figures that disagree are fixed first; accepting them is the second choice. */}
+        {state === "disagrees" && (
+          <Button asChild size="sm">
+            <Link href={`/invoices/${invoiceId}/edit`}>Fix figures</Link>
+          </Button>
+        )}
         {ACTIONS[state].map((intent, i) => {
-          const variant = i === 0 && !reviewLine ? "default" : "outline";
+          const variant = i === 0 && !reviewLine && state !== "disagrees" ? "default" : "outline";
           return COPY[intent].ask ? (
             <Button key={intent} type="button" size="sm" variant={variant} onClick={() => setAsking(intent)}>
               {COPY[intent].button}
@@ -105,6 +111,11 @@ export function NextStep({
             </form>
           );
         })}
+        {(state === "ready" || state === "held" || state === "finding") && (
+          <Button asChild size="sm" variant="ghost">
+            <Link href={`/invoices/${invoiceId}/edit`}>Edit</Link>
+          </Button>
+        )}
         <Button asChild size="sm" variant="ghost">
           <a href={`/api/invoices/csv?id=${invoiceId}`}>Download CSV</a>
         </Button>

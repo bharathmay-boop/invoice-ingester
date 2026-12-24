@@ -1,0 +1,65 @@
+// Correcting a saved invoice (#315), against the real schema.
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const configured = Boolean(process.env.DATABASE_URL);
+const skip = configured ? false : "no DATABASE_URL, run `vercel env pull`";
+
+const SCHEMA = `test_${Math.random().toString(36).slice(2, 10)}`;
+process.env.DATABASE_SCHEMA = SCHEMA;
+process.env.DATABASE_URL = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
+process.env.SETTINGS_MASTER_KEY ??= Buffer.alloc(32, 5).toString("base64");
+
+const db = configured ? await import("../lib/db.ts") : null;
+const update = configured ? await import("../lib/invoices/update.ts") : null;
+const match = configured ? await import("../lib/items/match.ts") : null;
+
+before(async () => {
+  if (!db) return;
+  await db.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+  const dir = fileURLToPath(new URL("../db/migrations/", import.meta.url));
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.query(await readFile(dir + file, "utf8"));
+  }
+});
+
+after(async () => {
+  if (!db) return;
+  await db.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+  await db.pool.end();
+});
+
+test("a correction changes the same invoice, keeps the item, and can clear the discrepancy", { skip }, async () => {
+  const [v] = await db!.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('Acme','acme') RETURNING id");
+  const [i] = await db!.query<{ id: string }>(
+    `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status, is_demo)
+     VALUES ($1,'A-1','2026-04-01',100,900,'needs_review',true) RETURNING id`,
+    [v.id],
+  );
+  const [item] = await db!.query<{ id: string }>(
+    "INSERT INTO item (canonical_name, normalized_name) VALUES ('Chosen by hand','chosen by hand') RETURNING id",
+  );
+  await db!.query(
+    `INSERT INTO line_item (invoice_id, raw_description, quantity, unit_price, amount, item_id)
+     VALUES ($1,'Paper',1,100,100,$2)`,
+    [i.id, item.id],
+  );
+
+  const editable = await update!.getEditable(i.id);
+  assert.ok(editable);
+  const thresholds = await match!.getThresholds();
+  assert.deepEqual(await update!.updateInvoice(i.id, { ...editable, total: 100 }, 1, thresholds), { ok: true });
+
+  const [after] = await db!.query<{ status: string; total: number; is_demo: boolean; item_id: string; n: number }>(
+    `SELECT i.status, i.total::float, i.is_demo, l.item_id, (SELECT count(*)::int FROM invoice) AS n
+     FROM invoice i JOIN line_item l ON l.invoice_id = i.id WHERE i.id = $1`,
+    [i.id],
+  );
+  assert.deepEqual(after, { status: "confirmed", total: 100, is_demo: false, item_id: item.id, n: 1 });
+
+  await db!.query("UPDATE invoice SET paid_on = '2026-04-02' WHERE id = $1", [i.id]);
+  assert.equal(await update!.getEditable(i.id), null);
+  assert.equal((await update!.updateInvoice(i.id, editable, 1, thresholds)).ok, false);
+});

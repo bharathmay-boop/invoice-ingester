@@ -13,6 +13,7 @@ import { normalizeAddress, normalizeName, normalizeTaxId } from "@/lib/vendors/n
 import { getThresholds } from "@/lib/items/match.ts";
 import { lockItemNames, saveLine } from "@/lib/items/save-line.ts";
 import { releaseDraft } from "@/lib/blob.ts";
+import { upsertInvoiceVendor } from "@/lib/vendors/upsert.ts";
 import { track } from "@/lib/analytics/server.ts";
 import { recomputeVariance } from "@/lib/contracts/recompute.ts";
 
@@ -109,36 +110,7 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     const draft = claimed.rows[0];
     blobUrl = draft.blob_url;
 
-    const vendor = invoice.tax_id
-      ? await client.query<{ id: string }>(
-          `INSERT INTO vendor
-             (tax_id, tax_id_kind, normalized_tax_id, name, normalized_name,
-              address, normalized_address)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           ON CONFLICT (tax_id_kind, normalized_tax_id) WHERE tax_id IS NOT NULL
-           DO UPDATE SET name = EXCLUDED.name
-           RETURNING id`,
-          [
-            invoice.tax_id,
-            invoice.tax_id_kind,
-            normalizedTaxId,
-            invoice.vendor_name,
-            normalizedName,
-            invoice.vendor_address,
-            normalizedAddress,
-          ],
-        )
-      : await client.query<{ id: string }>(
-          `INSERT INTO vendor
-             (name, normalized_name, address, normalized_address)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (normalized_name, normalized_address) WHERE tax_id IS NULL
-           DO UPDATE SET name = vendor.name
-           RETURNING id`,
-          [invoice.vendor_name, normalizedName, invoice.vendor_address, normalizedAddress],
-        );
-
-    const vendorId = vendor.rows[0].id;
+    const vendorId = await upsertInvoiceVendor(client, invoice);
 
     const saved = await client.query<{ id: string }>(
       `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, currency,

@@ -24,10 +24,13 @@ import { Separator } from "@/components/ui/separator";
 import { money } from "@/lib/format.ts";
 import type { ExtractedInvoice, ExtractedTax } from "@/lib/extract/schema.ts";
 import { confirmDraft, discardDraft, type SaveResult } from "./actions.ts";
+import { saveInvoiceEdit } from "../../invoices/[id]/edit/actions.ts";
 import { intentOf } from "@/lib/review-keys.ts";
 
 type Props = {
-  draftId: string;
+  /** A draft being reviewed, or else `editingId`, a saved invoice being corrected. */
+  draftId?: string;
+  editingId?: string;
   initial: ExtractedInvoice;
   /** The rounding slack from settings, the same one the save uses. */
   tolerance: number;
@@ -39,9 +42,12 @@ type Props = {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-export function ReviewForm({ draftId, initial, tolerance, notes, nextHref }: Props) {
+export function ReviewForm({ draftId, editingId, initial, tolerance, notes, nextHref }: Props) {
   const [invoice, setInvoice] = useState<ExtractedInvoice>(initial);
-  const [saved, save, saving] = useActionState<SaveResult, FormData>(confirmDraft, null);
+  const [saved, save, saving] = useActionState<SaveResult, FormData>(
+    editingId ? saveInvoiceEdit : confirmDraft,
+    null,
+  );
   const [, discard, discarding] = useActionState<SaveResult, FormData>(discardDraft, null);
   // Put aside while "tax area was readable" is off, so unticking it by mistake
   // does not throw the lines away.
@@ -450,12 +456,13 @@ export function ReviewForm({ draftId, initial, tolerance, notes, nextHref }: Pro
 
       <div className="flex flex-wrap gap-2">
         <form action={save} ref={saveForm}>
-          <input type="hidden" name="draftId" value={draftId} />
+          <input type="hidden" name={editingId ? "invoiceId" : "draftId"} value={editingId ?? draftId} />
           <input type="hidden" name="invoice" value={JSON.stringify(invoice)} />
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving…" : addsUp ? "Confirm and save" : "Save and flag for checking"}
+            {saving ? "Saving…" : !addsUp ? "Save and flag for checking" : editingId ? "Save changes" : "Confirm and save"}
           </Button>
         </form>
+        {draftId && (
         <Dialog>
           <DialogTrigger asChild>
             <Button type="button" variant="ghost" disabled={saving}>
@@ -485,6 +492,7 @@ export function ReviewForm({ draftId, initial, tolerance, notes, nextHref }: Pro
             </DialogFooter>
           </DialogContent>
         </Dialog>
+        )}
       </div>
 
       <p className="text-muted-foreground text-xs">

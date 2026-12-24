@@ -305,7 +305,7 @@ The invoice page shows one sentence on where the invoice stands and one main act
 | State | Main action | Also |
 |---|---|---|
 | Void | Restore | |
-| Figures disagree | Accept as printed | Void |
+| Figures disagree | Fix figures | Accept as printed, Void |
 | Paid | Undo paid | Void |
 | On hold, set by hand | Release hold | Void |
 | On hold, contract finding | Review the difference | Void |
@@ -315,6 +315,7 @@ The invoice page shows one sentence on where the invoice stands and one main act
 A finding holds an invoice when the line is billed above the contract, outside its period, or not in it.
 Billed below does not hold. A finding that appears after payment does not undo the payment.
 One invoice, or the filtered list, downloads as CSV, one row per line. Cells that would run as a spreadsheet formula are quoted. Nothing syncs to an accounting system.
+Edit reuses the review form over the same invoice. A line whose description is unchanged keeps its item. Paid and void invoices are not edited until that is undone.
 A void invoice stays on record and is left out of spend, price history and findings.
 Ready and held are worked out from the stored columns and line tags, never stored.
 A finding can be accepted from its own screen. Accepted findings leave the list and stop holding the invoice; if a later check gives a different amount, it is open again.
