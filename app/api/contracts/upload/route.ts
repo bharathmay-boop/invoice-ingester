@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
         // dropped twice is recognised by being the same file.
         //
         const { kind, discard } = await registerUpload(sent.name, blob.url, sent.digest);
-        if (discard) await del(discard).catch(() => {});
+        if (discard) await del(discard).catch(() => console.error("contract_blob_delete_failed", discard));
         // Started from here as well as from the browser: this callback can
         // arrive after the browser's nudge found nothing waiting.
         if (kind !== "duplicate") callWorker(request.nextUrl.origin);

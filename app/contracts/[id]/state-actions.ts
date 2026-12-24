@@ -20,7 +20,7 @@ export async function contractStateAction(_previous: StateResult, form: FormData
 
   if (intent === "remove") {
     const file = await removeFailed(id);
-    if (file) await del(file).catch(() => {});
+    if (file) await del(file).catch(() => console.error("contract_blob_delete_failed", file));
     revalidatePath("/contracts");
     redirect("/contracts");
   }

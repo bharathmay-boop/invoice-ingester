@@ -218,7 +218,7 @@ export async function recordRates(
  * Records an uploaded file. The same file again is one contract, but if the
  * first attempt failed, sending it again is how a person asks for another go:
  * a missing key or an empty balance fails on the first try and used to stay
- * failed for good (#307). `discard` is the stored file nothing points at now.
+ * failed for good (#307). `discard` is the new copy when nothing will point at it.
  */
 export async function registerUpload(
   title: string,
@@ -234,18 +234,19 @@ export async function registerUpload(
   );
   if (inserted.length) return { kind: "new", discard: null };
 
-  const [old] = await query<{ blob_url: string }>(
-    `UPDATE contract c SET status = 'queued', attempts = 0, failure = NULL, blob_url = $2
-     FROM (SELECT id, blob_url FROM contract WHERE digest = $1 FOR UPDATE) old
-     WHERE c.id = old.id AND c.status = 'could_not_read'
-     RETURNING old.blob_url`,
-    [digest, blobUrl],
+  // A failed contract is queued again against the file it already has. The new
+  // copy is the spare either way, so no repeated or late callback can point the
+  // row at a file that has been deleted.
+  const requeued = await query(
+    `UPDATE contract SET status = 'queued', attempts = 0, failure = NULL
+     WHERE digest = $1 AND status = 'could_not_read' RETURNING id`,
+    [digest],
   );
-  const [kept] = old ? [old] : await query<{ blob_url: string }>("SELECT blob_url FROM contract WHERE digest = $1", [digest]);
-  // A callback can be delivered twice, and then the "spare" is the file in use.
-  const spare = old ? old.blob_url : blobUrl;
-  const inUse = old ? blobUrl : kept?.blob_url;
-  return { kind: old ? "requeued" : "duplicate", discard: spare === inUse ? null : spare };
+  const [kept] = await query<{ blob_url: string }>("SELECT blob_url FROM contract WHERE digest = $1", [digest]);
+  return {
+    kind: requeued.length ? "requeued" : "duplicate",
+    discard: kept?.blob_url === blobUrl ? null : blobUrl,
+  };
 }
 
 /** Another go at a contract that could not be read. */
