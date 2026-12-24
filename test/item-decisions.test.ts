@@ -82,3 +82,20 @@ test("no makes an item, changing it re-checks, and merging keeps the contract ra
   );
   assert.equal(kept.n, 1);
 });
+
+test("asking for a new item never lands back on the one with the same key", { skip }, async () => {
+  const vendor = await one("INSERT INTO vendor (name, normalized_name) VALUES ('w','w') RETURNING id");
+  const water = await one("INSERT INTO item (canonical_name, normalized_name) VALUES ('Water','water') RETURNING id");
+  const invoice = await one(
+    `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status)
+     VALUES ($1,'2','2026-05-01',1,1,'confirmed') RETURNING id`,
+    [vendor],
+  );
+  const line = await one(
+    `INSERT INTO line_item (invoice_id, raw_description, item_id, quantity, unit_price, amount)
+     VALUES ($1,'Water Bottle',$2,1,1,1) RETURNING id`,
+    [invoice, water],
+  );
+  assert.equal(await suggestions!.changeLineItem(line, "new"), true);
+  assert.notEqual((await lineRow(line)).item_id, water);
+});
