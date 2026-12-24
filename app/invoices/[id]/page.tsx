@@ -23,13 +23,21 @@ import {
 import { Page, StatusBadge } from "../../ui.tsx";
 import { InvoiceOriginal } from "../../invoice-original.tsx";
 import { DemoNotice } from "../../demo-notice.tsx";
+import { SavedNotice } from "../../saved-notice.tsx";
+import { savedFrom } from "@/lib/save-ack.ts";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Invoice" };
 
-export default async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function InvoiceDetail({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ saved?: string | string[] }>;
+}) {
+  const [{ id }, { saved }] = await Promise.all([params, searchParams]);
 
   // A bad id in the URL is a 404, not a crash.
   if (!isUuid(id)) notFound();
@@ -76,6 +84,7 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
 
   return (
     <Page title={`Invoice ${invoice.invoice_number}`} lead={`${invoice.vendor_name}, ${dated}`}>
+      <SavedNotice invoiceId={savedFrom(saved)} />
       <div className="flex flex-wrap items-center gap-3">
         <StatusBadge status={invoice.status} state={STATE[state]} />
         {signedIn && (
