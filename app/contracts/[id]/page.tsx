@@ -83,7 +83,16 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
           contractId={contract.id}
           blobUrl={contract.blob_url}
           pageNote={pageNote(contract.extraction_meta?.text_layer, contract.rates)}
-          escalation={checkEscalation(contract.rates, contract.other_terms)}
+          // An undated rate takes the contract's period, which is what the
+          // escalation rule is counted from.
+          escalation={checkEscalation(
+            contract.rates.map((rate) => ({
+              ...rate,
+              effective_from: rate.effective_from ?? read.effective_from ?? null,
+              effective_to: rate.effective_to ?? read.effective_to ?? null,
+            })),
+            contract.other_terms,
+          )}
           vendors={vendors}
           suggested={{
             name: read.vendor_name ?? contract.title,

@@ -124,19 +124,11 @@ export function parseContractResponse(raw: unknown): ContractParseResult {
     return { ok: false, failure: describeUnusable("nothing") };
   }
 
-  // A rate with no date of its own takes the contract's. One with neither is
-  // kept, undated, and takes the period the reviewer confirms: dropping it
-  // meant a rate the document really contained vanished before anyone saw it,
-  // with no count and nothing on screen. It cannot answer "what was in force on
-  // this date" until it has a start, so it is inert until review, like every
-  // rate (#118).
-  const dated: ContractRate[] = contract.rates.map((rate) => ({
-    ...rate,
-    effective_from: rate.effective_from ?? contract.effective_from,
-    effective_to: rate.effective_to ?? contract.effective_to,
-  }));
-
-  return { ok: true, reason, contract: { ...contract, rates: dated } };
+  // A rate with no date of its own stays undated here and takes the period the
+  // reviewer confirms. Filling the contract's dates in now made them look
+  // printed on the rate, so correcting the period did not move them (#308). One
+  // with no date at all is still kept, and is inert until review (#118).
+  return { ok: true, reason, contract };
 }
 
 export const contractJsonSchema = z.toJSONSchema(contractResponseSchema, {

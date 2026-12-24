@@ -79,17 +79,25 @@ test("a blank rate stops the confirm rather than becoming zero", { skip }, async
   assert.equal((await rateRow(rateId)).rate, 100);
 });
 
-test("correcting the contract's dates moves the rates that took them", { skip }, async () => {
+test("the confirmed period fills undated rates and leaves printed dates alone", { skip }, async () => {
   const { contractId, rateId } = await contract();
+  const [undated] = await db!.query<{ id: string }>(
+    `INSERT INTO contract_rate (contract_id, printed_name, rate, currency)
+     VALUES ($1, 'Toner', 5, 'INR') RETURNING id`,
+    [contractId],
+  );
   const [v] = await db!.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('v','v') RETURNING id");
   const client = await db!.pool.connect();
   try {
-    await confirm!.applyReview(client, { contractId, vendorId: v.id, from: "2025-05-01", to: "2026-04-30" });
+    await confirm!.applyReview(client, { contractId, vendorId: v.id, from: "2025-01-01", to: "2026-12-31" });
   } finally {
     client.release();
   }
-  const row = await rateRow(rateId);
-  assert.deepEqual([row.from, row.to], ["2025-05-01", "2026-04-30"]);
+  const filled = await rateRow(undated.id);
+  assert.deepEqual([filled.from, filled.to], ["2025-01-01", "2026-12-31"]);
+  // Printed on the rate, even though it is also the date the model read for the contract.
+  const printed = await rateRow(rateId);
+  assert.deepEqual([printed.from, printed.to], ["2025-04-01", "2026-03-31"]);
 });
 
 test("the review form is not reset when a confirm is refused", async () => {

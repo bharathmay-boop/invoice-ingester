@@ -45,19 +45,12 @@ export async function applyReview(
   { contractId, vendorId, from, to }: { contractId: string; vendorId: string; from: string; to: string },
 ): Promise<void> {
   await client.query(
-    // A rate with the date the model read for the whole contract took it from
-    // there, so it follows the reviewer's correction (#308).
-    `UPDATE contract_rate r
+    `UPDATE contract_rate
      SET vendor_id = $2,
-         effective_from = CASE
-           WHEN r.effective_from IS NULL OR r.effective_from = NULLIF(c.extraction->>'effective_from', '')::date
-           THEN $3::date ELSE r.effective_from END,
-         effective_to = CASE
-           WHEN r.effective_to IS NULL OR r.effective_to = NULLIF(c.extraction->>'effective_to', '')::date
-           THEN NULLIF($4, '')::date ELSE r.effective_to END,
+         effective_from = COALESCE(effective_from, $3::date),
+         effective_to = COALESCE(effective_to, NULLIF($4, '')::date),
          reviewed = true
-     FROM contract c
-     WHERE r.contract_id = $1 AND c.id = r.contract_id`,
+     WHERE contract_id = $1`,
     [contractId, vendorId, from, to],
   );
 
