@@ -52,7 +52,7 @@ Worth knowing before you clone it.
 
 - **It will not tell you two prices are comparable when they are not.** Kilograms and grams are converted. A ream against a sheet is refused with the reason, because a ream is 500 sheets of one particular paper rather than 500 of anything.
 - **It will not merge two products on a guess.** Descriptions that are close but not clearly the same wait for a person. Measured on real invoices, two different cartridges scored higher than two spellings of one stapler, so no threshold separates them on its own.
-- **It will not save an invoice whose own figures disagree** without marking it. It is held for checking rather than folded into a spend total.
+- **It will not count an invoice whose own figures disagree.** It is saved marked, and stays out of spend totals until you accept it.
 - **It will not read a file that is not an invoice.** A photo or a bank statement is declined with a reason rather than turned into a draft of invented fields.
 - **It will not compare prices in two currencies.** No exchange rate exists anywhere in the codebase, deliberately. A live rate means a price history that changes shape when the euro moves, and a stored one means a provider, a key and a new class of wrong answer. Rupees and euros are reported separately and said to be incomparable.
 - **It will not check a contract term it cannot verify.** Volume slabs, rebates, revenue share and minimum guarantees are read out of the contract, shown with the page and the words they came from, and explicitly not checked. None can be verified against a single invoice.

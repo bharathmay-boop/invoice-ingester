@@ -44,6 +44,21 @@ export default async function Invoices({
         to={filter.to}
       />
 
+      {signedIn && shown.length > 0 && (
+        <p className="mt-3 text-sm">
+          <a
+            href={`/api/invoices/csv?${new URLSearchParams(
+              Object.entries({ vendor: filter.vendorId, from: filter.from, to: filter.to }).filter(
+                (pair): pair is [string, string] => Boolean(pair[1]),
+              ),
+            )}`}
+            className="underline underline-offset-4"
+          >
+            {filtered ? "Download these as CSV" : "Download all as CSV"}
+          </a>
+        </p>
+      )}
+
       <div className="mt-6">
         {shown.length === 0 ? (
           filtered ? (

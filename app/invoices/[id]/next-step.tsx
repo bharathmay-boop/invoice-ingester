@@ -105,6 +105,9 @@ export function NextStep({
             </form>
           );
         })}
+        <Button asChild size="sm" variant="ghost">
+          <a href={`/api/invoices/csv?id=${invoiceId}`}>Download CSV</a>
+        </Button>
       </div>
       {error && !asking && (
         <p role="alert" className="text-destructive mt-2 text-sm">

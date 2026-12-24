@@ -217,6 +217,7 @@ test("every GET route handler is one that was checked to change nothing", () => 
   // guards itself like the cron sweep. Kimi K2.5 review on #250.
   const checked = [
     "app/api/contracts/sweep/route.ts", // cron only, behind CRON_SECRET
+    "app/api/invoices/csv/route.ts", // owner only, writes nothing
     "app/api/original/route.ts", // streams a stored file, writes nothing
   ];
   const withGet = (readdirSync("app", { recursive: true }) as string[])
