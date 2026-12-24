@@ -16,6 +16,7 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { liveCheck, withTaxId } from "@/lib/extract/live-check.ts";
+import { typedNumber } from "@/lib/extract/typed-number.ts";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -392,6 +393,7 @@ export function ReviewForm({ draftId, initial, tolerance, notes, nextHref }: Pro
             <div className="sm:col-span-4">
               <NumberField
                 label="Charge amount"
+                signed
                 value={entry.amount}
                 onChange={(value) => adjustment(index, { amount: value ?? 0 })}
               />
@@ -529,27 +531,34 @@ function NumberField({
   value,
   onChange,
   invalid = false,
+  signed = false,
 }: {
   label: string;
   value: number | undefined;
   onChange: (value: number | undefined) => void;
   invalid?: boolean;
+  /** May be negative. A number box reports "" for a lone minus, so this is a text box. */
+  signed?: boolean;
 }) {
   const id = useId();
+  // What is in the box while it is being typed in.
+  const [text, setText] = useState<string | null>(null);
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id} className="text-xs">{label}</Label>
       <Input
         id={id}
-        type="number"
+        type={signed ? "text" : "number"}
         step="0.01"
         inputMode="decimal"
-        value={value ?? ""}
+        value={text ?? value ?? ""}
         aria-invalid={invalid || undefined}
         className="tabular-nums"
-        onChange={(event) =>
-          onChange(event.target.value === "" ? undefined : Number(event.target.value))
-        }
+        onChange={(event) => {
+          if (signed) setText(event.target.value);
+          onChange(typedNumber(event.target.value));
+        }}
+        onBlur={() => setText(null)}
       />
     </div>
   );

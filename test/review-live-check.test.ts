@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { liveCheck, withTaxId } from "../lib/extract/live-check.ts";
 import { parseExtraction, type ExtractedInvoice } from "../lib/extract/schema.ts";
@@ -54,4 +55,15 @@ test("clearing the tax number clears its kind, so the invoice still saves", () =
   assert.equal(cleared.tax_id_kind, null);
   assert.equal(parseExtraction(cleared).ok, true);
   assert.equal(withTaxId(cleared, "de123456789").tax_id_kind, "gstin");
+});
+
+test("a discount can be typed, minus sign first", async () => {
+  const { typedNumber } = await import("../lib/extract/typed-number.ts");
+  assert.equal(typedNumber("-"), undefined);
+  assert.equal(typedNumber(""), undefined);
+  assert.equal(typedNumber("-10.5"), -10.5);
+  const form = await readFile(new URL("../app/review/[id]/review-form.tsx", import.meta.url), "utf8");
+  // The box keeps what was typed while it is not yet a number.
+  assert.match(form, /label="Charge amount"\s+signed/);
+  assert.match(form, /value=\{text \?\? value \?\? ""\}/);
 });
