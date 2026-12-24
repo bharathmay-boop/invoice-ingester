@@ -134,12 +134,10 @@ export function listItems(search?: string): Promise<ItemRow[]> {
     SELECT it.id, it.canonical_name, coalesce(i.currency, 'INR') AS currency,
            count(li.id) FILTER (WHERE ${CONFIRMED})::int AS purchases,
            coalesce(sum(li.amount) FILTER (WHERE ${CONFIRMED}), 0)::float AS spend,
-           (
-             SELECT l2.unit_price::float
-             FROM line_item l2 JOIN invoice i2 ON i2.id = l2.invoice_id
-             WHERE l2.item_id = it.id AND i2.status = 'confirmed'
-             ORDER BY i2.invoice_date DESC LIMIT 1
-           ) AS latest_price
+           -- From this row's own currency: the latest price overall could be
+           -- in another one (#321).
+           (array_agg(li.unit_price::float ORDER BY i.invoice_date DESC)
+              FILTER (WHERE i.status = 'confirmed'))[1] AS latest_price
     FROM item it
     LEFT JOIN line_item li ON li.item_id = it.id
     LEFT JOIN invoice i ON i.id = li.invoice_id

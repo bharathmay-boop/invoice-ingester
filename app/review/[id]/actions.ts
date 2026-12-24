@@ -20,11 +20,11 @@ import { loadTolerance, recomputeOn } from "@/lib/contracts/recompute.ts";
 
 export type SaveResult = { ok: false; message: string; duplicateId?: string } | null;
 
-async function requireSession() {
+/** A message rather than a throw: an expired session is not a crash (#321). */
+async function signedOut(): Promise<SaveResult> {
   const jar = await cookies();
-  if (!(await isValidSession(jar.get(sessionCookie.name)?.value))) {
-    throw new Error("Sign in to save invoices.");
-  }
+  if (await isValidSession(jar.get(sessionCookie.name)?.value)) return null;
+  return { ok: false, message: "Your session has ended. Sign in again, then save." };
 }
 
 /**
@@ -32,7 +32,8 @@ async function requireSession() {
  * invoice that is half written is worse than one that failed.
  */
 export async function confirmDraft(_previous: SaveResult, form: FormData): Promise<SaveResult> {
-  await requireSession();
+  const refused = await signedOut();
+  if (refused) return refused;
 
   const draftId = form.get("draftId");
   const payload = form.get("invoice");
@@ -206,7 +207,8 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
 }
 
 export async function discardDraft(_previous: SaveResult, form: FormData): Promise<SaveResult> {
-  await requireSession();
+  const refused = await signedOut();
+  if (refused) return refused;
   const draftId = form.get("draftId");
   if (typeof draftId !== "string") return { ok: false, message: "Nothing to discard." };
 

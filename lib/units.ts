@@ -99,6 +99,7 @@ export function printedUnit(unit: string | null | undefined): string {
   // Only a trailing s, and never on a short word: "gms" is grams, "pcs" is
   // pieces, and both are handled as real units above. This is for the pack
   // names, where "boxes" and "box" are the same thing.
+  if (/(x|ch|sh)es$/.test(key)) return key.slice(0, -2);
   return key.length > 3 && key.endsWith("s") && !key.endsWith("ss") ? key.slice(0, -1) : key;
 }
 

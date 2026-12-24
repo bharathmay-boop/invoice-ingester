@@ -130,7 +130,7 @@ test("a real unit ending in s is not mangled into something else", () => {
   assert.equal(parseUnit("gms")?.family, "mass");
   assert.equal(parseUnit("pcs")?.family, "count");
   assert.equal(printedUnit("box"), "box");
-  assert.equal(printedUnit("boxes"), "boxe", "only a trailing s is removed, not an English plural");
+  assert.equal(printedUnit("boxes"), "box", "\"boxes\" and \"box\" are one pack (#321)");
 });
 
 test("a cheapest vendor is never named across units that do not compare", () => {

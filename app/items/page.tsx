@@ -50,7 +50,7 @@ export default async function Items({
 
       {items.length === 0 ? (
         searching ? (
-          <Empty title="Nothing matches “{q}”" action={{ href: "/items", label: "Clear the search" }}>
+          <Empty title={`Nothing matches “${q}”`} action={{ href: "/items", label: "Clear the search" }}>
             Try fewer words. Descriptions are matched loosely, so “a4 paper”
             finds “A4 Paper 500 Sheets”. You have items here, just none like
             that.

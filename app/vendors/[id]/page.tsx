@@ -67,7 +67,9 @@ export default async function VendorDetail({
               className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-3"
             >
               <span className="flex flex-col">
-                <span className="font-medium">{invoice.invoice_number}</span>
+                <Link href={`/invoices/${invoice.id}`} className="font-medium underline underline-offset-4">
+                  {invoice.invoice_number}
+                </Link>
                 <span className="text-xs opacity-60">{formatDate(invoice.invoice_date)}</span>
               </span>
               <span className="flex items-center gap-3">
