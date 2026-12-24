@@ -99,7 +99,7 @@ export default async function Upload({
                   , then come back.
                 </Notice>
               )}
-              <ContractDropzone />
+              <ContractDropzone enabled={contractKey.present} />
               <p className="text-muted-foreground mt-4 text-sm">
                 Contracts are read in the background and wait on{" "}
                 <Link href="/contracts" className="underline">

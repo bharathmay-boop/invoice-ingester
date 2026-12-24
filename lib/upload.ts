@@ -1,7 +1,8 @@
 // What the dropzone will and will not accept, shared by the browser and the
 // route so the two can never disagree about it.
 
-export const MAX_BYTES = 12 * 1024 * 1024;
+// The platform refuses a request body over 4.5MB, form wrapping included.
+export const MAX_BYTES = 4 * 1024 * 1024;
 
 // The limit the upload page states. The model can only count invoices after
 // it has been paid to read them, so this is enforced after the fact: a file

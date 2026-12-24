@@ -13,7 +13,6 @@ export async function rekeyItems(client: Pick<pg.ClientBase, "query">) {
       `SELECT id, ${name} AS name, normalized_name AS key FROM ${table}`,
     );
     for (const row of rows) {
-      // eslint-disable-next-line no-control-regex
       if (row.key !== "" && /^[\x00-\x7f]*$/.test(row.name)) continue;
       const key = normalize(row.name);
       if (key === row.key) continue;

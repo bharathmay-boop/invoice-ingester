@@ -25,7 +25,7 @@ type Stalled = { reason: string } | null;
  * only place that can hash them, and the hash is what stops the same contract
  * being read twice.
  */
-export function ContractDropzone() {
+export function ContractDropzone({ enabled }: { enabled: boolean }) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [progress, setProgress] = useState<Progress[]>([]);
@@ -34,7 +34,7 @@ export function ContractDropzone() {
   const [stalled, setStalled] = useState<Stalled>(null);
 
   async function send(files: File[]) {
-    if (!files.length || busy) return;
+    if (!enabled || !files.length || busy) return;
 
     const { batch, overflow } = splitBatch(files);
     setBusy(true);
@@ -124,7 +124,7 @@ export function ContractDropzone() {
           a while, so you can close this and come back.
         </p>
         <p className="mt-4">
-          <Button type="button" onClick={() => input.current?.click()} disabled={busy}>
+          <Button type="button" onClick={() => input.current?.click()} disabled={busy || !enabled}>
             {busy ? "Uploading…" : "Choose files"}
           </Button>
         </p>

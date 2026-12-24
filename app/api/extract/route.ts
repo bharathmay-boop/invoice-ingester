@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { pool, query } from "@/lib/db.ts";
 import { discardUpload } from "@/lib/blob.ts";
+import { claimUpload, keepAnswer, releaseClaim } from "@/lib/extract/claim.ts";
 import { extractWithAnthropic } from "@/lib/extract/anthropic.ts";
 import { extractWithOpenRouter } from "@/lib/extract/openrouter.ts";
 import { DEFAULT_ANTHROPIC_MODEL, getProvider, MODEL_SETTING } from "@/lib/extract/provider.ts";
@@ -57,6 +58,11 @@ async function alreadySaved(invoice: ExtractedInvoice): Promise<boolean> {
   return rows.length > 0;
 }
 
+type Outcome = {
+  outcome: Awaited<ReturnType<typeof extractWithAnthropic>>;
+  cost: Awaited<ReturnType<typeof recordExtraction>>["cost"];
+};
+
 export async function POST(request: NextRequest) {
   const jar = await cookies();
   if (!(await isValidSession(jar.get(sessionCookie.name)?.value))) {
@@ -70,25 +76,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Expected a stored file." }, { status: 400 });
   }
 
-  // Only a blob this app stored, and only once. The delete is the claim: two
-  // requests for the same file cannot both win it, so they cannot both call the
-  // provider and end up with two drafts pointing at one blob, where discarding
-  // either would pull the original out from under the other.
-  const claimed = await query<{ id: string; file_name: string; content_type: string }>(
-    "DELETE FROM upload WHERE blob_url = $1 RETURNING id, file_name, content_type",
-    [url],
-  );
-  if (!claimed.length) {
+  // Only a blob this app stored, and by one request at a time.
+  const claimed = await claimUpload<Outcome>(url);
+  if (!claimed) {
     return NextResponse.json(
       { error: "That file was not uploaded here, or has already been read." },
       { status: 404 },
     );
   }
 
-  // From here the upload row is gone, so nothing but this block knows the file
-  // exists. Every path out of it either hands the blob to a draft or deletes
-  // it: leaving on any other path strands a private invoice in the store that
-  // no row can ever find again.
+  // The upload row lasts until the drafts are stored. Before the provider has
+  // answered, a failure deletes the file, since nothing was bought. After, both
+  // are kept so the save can be tried again without paying twice (#320).
+  let kept = claimed.answer !== null;
   try {
     const provider = await getProvider();
 
@@ -101,8 +101,8 @@ export async function POST(request: NextRequest) {
     }
     const bytes = Buffer.from(await new Response(stored.stream).arrayBuffer());
     const data = bytes.toString("base64");
-    const name = claimed[0].file_name;
-    const contentType = storedType(bytes, claimed[0].content_type);
+    const name = claimed.file_name;
+    const contentType = storedType(bytes, claimed.content_type);
     // The upload route refused any PDF it could not count, so null here means
     // the stored file is not what was checked. Counted again rather than
     // trusted, because a PDF accepted as an image was never counted there.
@@ -119,32 +119,36 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Kept for the record below, so a failed call is still attributable to the
-    // model that failed, where the provider told us nothing.
-    const configuredModel =
-      provider === "anthropic"
-        ? DEFAULT_ANTHROPIC_MODEL
-        : ((await getSetting<string>(MODEL_SETTING)) ?? DEFAULT_OPENROUTER_MODEL);
+    const read = async () => {
+      // Kept for the record below, so a failed call is still attributable to the
+      // model that failed, where the provider told us nothing.
+      const configuredModel =
+        provider === "anthropic"
+          ? DEFAULT_ANTHROPIC_MODEL
+          : ((await getSetting<string>(MODEL_SETTING)) ?? DEFAULT_OPENROUTER_MODEL);
 
-    const startedAt = Date.now();
-    const outcome =
-      provider === "anthropic"
-        ? await extractWithAnthropic({ data, contentType, pages })
-        : await extractWithOpenRouter({ data, contentType, pages });
+      const startedAt = Date.now();
+      const outcome =
+        provider === "anthropic"
+          ? await extractWithAnthropic({ data, contentType, pages })
+          : await extractWithOpenRouter({ data, contentType, pages });
 
-    // Recorded for every call, including the ones that came to nothing. A
-    // failure is paid for too, and a month of them is worth seeing.
-    const meta = outcome.ok ? outcome.meta : {};
-    const { cost } = await recordExtraction({
-      provider,
-      model: String(meta.model ?? configuredModel),
-      inputTokens: (meta.input_tokens as number | null) ?? null,
-      outputTokens: (meta.output_tokens as number | null) ?? null,
-      pages,
-      invoices: outcome.ok ? outcome.invoices.length : 0,
-      durationMs: Date.now() - startedAt,
-      outcome: outcome.ok ? "extracted" : outcome.notInvoice ? "not_an_invoice" : "failed",
-    });
+      // Recorded for every call, including the ones that came to nothing. A
+      // failure is paid for too, and a month of them is worth seeing.
+      const meta = outcome.ok ? outcome.meta : {};
+      const { cost } = await recordExtraction({
+        provider,
+        model: String(meta.model ?? configuredModel),
+        inputTokens: (meta.input_tokens as number | null) ?? null,
+        outputTokens: (meta.output_tokens as number | null) ?? null,
+        pages,
+        invoices: outcome.ok ? outcome.invoices.length : 0,
+        durationMs: Date.now() - startedAt,
+        outcome: outcome.ok ? "extracted" : outcome.notInvoice ? "not_an_invoice" : "failed",
+      });
+      return { outcome, cost };
+    };
+    const { outcome, cost } = claimed.answer ?? (await read());
 
     if (!outcome.ok) {
       // A file that is not an invoice leaves nothing behind either: no draft
@@ -154,6 +158,11 @@ export async function POST(request: NextRequest) {
         { error: outcome.error, notInvoice: outcome.notInvoice === true, cost },
         { status: 422 },
       );
+    }
+
+    if (!kept) {
+      await keepAnswer(url, { outcome, cost });
+      kept = true;
     }
 
     const tolerance =
@@ -194,6 +203,8 @@ export async function POST(request: NextRequest) {
         );
         ids.push(rows[0].id);
       }
+      // The drafts own the file from here.
+      await client.query("DELETE FROM upload WHERE blob_url = $1", [url]);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
@@ -207,10 +218,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       // What this file actually cost, so the screen can put a real figure
       // beside the estimate it gave before spending anything.
-      cost,
+      // Zero when this reading was paid for on an earlier try.
+      cost: claimed.answer ? 0 : cost,
       drafts: drafts.map(({ found, discrepancies }, i) => ({
         id: ids[i],
         firstPage: found.first_page,
+        lastPage: found.last_page,
         summary: discrepancies.length
           ? `${found.invoice.invoice_number}: ${discrepancies.map((d) => describeDiscrepancy(d)).join(" ")}`
           : `${found.invoice.vendor_name}, ${found.invoice.invoice_number}, ${found.invoice.line_items.length} line items. The figures add up.`,
@@ -218,11 +231,16 @@ export async function POST(request: NextRequest) {
       overLimit: drafts.length > MAX_INVOICES_PER_FILE,
     });
   } catch (error) {
-    // A throw anywhere above, including from the draft insert itself, leaves
-    // nothing owning the file.
-    await discardUpload(url);
     console.error("extraction failed after claiming the upload", error);
-    await trackError(error, { route: "extract", content_type: claimed[0].content_type });
+    await trackError(error, { route: "extract", content_type: claimed.content_type });
+    if (kept) {
+      await releaseClaim(url).catch(() => console.error("upload_release_failed"));
+      return NextResponse.json(
+        { error: "The invoice was read but not saved. Trying again costs nothing.", retry: true },
+        { status: 500 },
+      );
+    }
+    await discardUpload(url);
     return NextResponse.json({ error: "Could not read that invoice." }, { status: 500 });
   }
 }
