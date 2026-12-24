@@ -47,10 +47,13 @@ export async function applyReview(
   await client.query(
     `UPDATE contract_rate
      SET vendor_id = $2,
-         effective_from = COALESCE(effective_from, $3::date),
-         effective_to = COALESCE(effective_to, NULLIF($4, '')::date),
-         from_period_start = effective_from IS NULL,
-         from_period_end = effective_to IS NULL,
+         -- A date that came from the period follows it on a second confirmation,
+         -- and stays marked as having come from there.
+         effective_from = CASE WHEN from_period_start THEN $3::date ELSE COALESCE(effective_from, $3::date) END,
+         effective_to = CASE WHEN from_period_end THEN NULLIF($4, '')::date
+                             ELSE COALESCE(effective_to, NULLIF($4, '')::date) END,
+         from_period_start = from_period_start OR effective_from IS NULL,
+         from_period_end = from_period_end OR effective_to IS NULL,
          reviewed = true
      WHERE contract_id = $1`,
     [contractId, vendorId, from, to],
