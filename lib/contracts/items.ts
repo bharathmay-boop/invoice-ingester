@@ -111,7 +111,10 @@ export async function resolveRateItems(
       continue;
     }
     const near = await nearMisses(client, rate.printed_name, suggest, 1);
-    if (near.length) {
+    // The same name is not a near miss: itemNamed links it below. It can be
+    // here when another confirm made it moments ago (#327).
+    const key = normalize(rate.printed_name);
+    if (near.length && !(key && normalize(near[0].name) === key)) {
       undecided.push(
         `"${rate.printed_name}" looks like ${near[0].name} (${Math.round(near[0].score * 100)}%)`,
       );

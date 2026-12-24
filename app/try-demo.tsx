@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { capture } from "./analytics-provider.tsx";
 import { demoLanding } from "@/lib/next-path.ts";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,15 @@ export function TryDemo({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [closed, setClosed] = useState(false);
+
+  useEffect(() => {
+    void fetch("/api/session/demo")
+      .then((response) => response.json())
+      .then((body: { open?: boolean }) => setClosed(body.open === false))
+      // Unknown is not closed: the button then says what went wrong.
+      .catch(() => {});
+  }, []);
 
   async function start() {
     setBusy(true);
@@ -40,6 +49,13 @@ export function TryDemo({
     capture("demo_started");
     router.push(demoLanding(next));
     router.refresh();
+  }
+
+  if (closed) {
+    // In the header there is no room for a reason, so the button just goes.
+    return size === "sm" ? null : (
+      <span className="text-muted-foreground text-sm">The demo is closed while this copy holds real invoices.</span>
+    );
   }
 
   return (

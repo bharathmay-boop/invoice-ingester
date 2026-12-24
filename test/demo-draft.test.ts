@@ -51,9 +51,10 @@ test("the seed owns its draft and the screenshots refuse anyone else's", () => {
 test("saving the demo draft keeps it demo data, and the seed never shares its image", () => {
   const save = readFileSync("app/review/[id]/actions.ts", "utf8");
   const seed = readFileSync("scripts/seed.mjs", "utf8");
-  assert.ok(save.includes("first_page, is_demo FROM draft"));
-  assert.ok(save.includes("draft.is_demo,"));
-  assert.ok(save.includes("{ demo: draft.is_demo }"));
+  assert.ok(save.includes("first_page, is_demo, extracted FROM draft"));
+  // Demo data only while untouched (#311), see lib/demo/untouched.ts.
+  assert.ok(save.includes("stillSeeded(draft, invoice)"));
+  assert.ok(save.includes("{ demo: demoRecord }"));
   assert.match(seed, /drafts\/demo\/invoice\.png[\s\S]{0,120}addRandomSuffix: true/);
   assert.ok(seed.includes("UNION SELECT blob_url FROM invoice"));
 });

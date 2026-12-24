@@ -7,6 +7,7 @@
 // in.
 import { NextResponse, type NextRequest } from "next/server.js";
 import { sessionRole, sessionCookie } from "./lib/auth.ts";
+import { demoAllowed } from "./lib/demo/access.ts";
 
 // Signing in has to be reachable while signed out, or there is no way in.
 const ALWAYS_OPEN = ["/api/session"];
@@ -43,6 +44,15 @@ export async function proxy(request: NextRequest) {
   // actions and API routes in one place. Settings is where the paid keys are,
   // so it is not shown at all (#233).
   if (role === "demo") {
+    // A demo session outlives the day real records arrive, so it is asked on
+    // every request, not only when the session is issued (#311).
+    if (!(await demoAllowed())) {
+      const out = pathname.startsWith("/api/")
+        ? NextResponse.json({ error: "The demo is closed." }, { status: 401 })
+        : NextResponse.redirect(new URL("/login", request.url));
+      out.cookies.delete(sessionCookie.name);
+      return out;
+    }
     if (!READ_METHODS.has(request.method)) {
       return NextResponse.json({ error: "The demo is read only." }, { status: 403 });
     }

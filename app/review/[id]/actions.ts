@@ -14,6 +14,7 @@ import { getThresholds } from "@/lib/items/match.ts";
 import { lockItemNames, saveLine } from "@/lib/items/save-line.ts";
 import { releaseDraft } from "@/lib/blob.ts";
 import { upsertInvoiceVendor } from "@/lib/vendors/upsert.ts";
+import { stillSeeded } from "@/lib/demo/untouched.ts";
 import { track } from "@/lib/analytics/server.ts";
 import { recomputeVariance } from "@/lib/contracts/recompute.ts";
 
@@ -99,8 +100,9 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
       content_type: string;
       first_page: number | null;
       is_demo: boolean;
+      extracted: unknown;
     }>(
-      "SELECT blob_url, extraction_meta, content_type, first_page, is_demo FROM draft WHERE id = $1 FOR UPDATE",
+      "SELECT blob_url, extraction_meta, content_type, first_page, is_demo, extracted FROM draft WHERE id = $1 FOR UPDATE",
       [draftId],
     );
     if (!claimed.rows.length) {
@@ -111,6 +113,7 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     blobUrl = draft.blob_url;
 
     const vendorId = await upsertInvoiceVendor(client, invoice);
+    const demoRecord = stillSeeded(draft, invoice);
 
     const saved = await client.query<{ id: string }>(
       `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, currency,
@@ -133,15 +136,15 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
         // screens: how to render it, and which page this invoice starts on.
         draft.content_type,
         draft.first_page,
-        // The demo draft stays demo data once saved, so a reseed can remove it.
-        draft.is_demo,
+        // An untouched demo draft stays demo data, so a reseed can remove it.
+        demoRecord,
       ],
     );
     savedId = saved.rows[0].id;
 
     await lockItemNames(client, invoice.line_items.map((l) => l.description));
     for (const line of invoice.line_items) {
-      await saveLine(client, savedId, line, thresholds, { demo: draft.is_demo });
+      await saveLine(client, savedId, line, thresholds, { demo: demoRecord });
     }
 
     await client.query("DELETE FROM draft WHERE id = $1", [draftId]);
