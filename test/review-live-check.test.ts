@@ -63,6 +63,8 @@ test("a discount can be typed, minus sign first", async () => {
   assert.equal(typedNumber(""), undefined);
   assert.equal(typedNumber("-10.5"), -10.5);
   assert.equal(typedNumber("-1,000"), -1000);
+  assert.equal(typedNumber("-1,00,000.50"), -100000.5);
+  assert.equal(typedNumber("-1,50"), undefined);
   const form = await readFile(new URL("../app/review/[id]/review-form.tsx", import.meta.url), "utf8");
   // The box keeps what was typed while it is not yet a number.
   assert.match(form, /label="Charge amount"\s+signed/);
