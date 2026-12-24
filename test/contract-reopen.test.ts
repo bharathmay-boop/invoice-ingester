@@ -86,3 +86,9 @@ test("confirming says what it found, and reopening takes it back", { skip }, asy
   assert.equal((await reopen!.contractOutcome(contract)).findings, 0);
   assert.equal(await reopen!.reopenContract(contract), false);
 });
+
+test("reopening takes the supplier lock before it touches a rate", async () => {
+  const source = await readFile(new URL("../lib/contracts/reopen.ts", import.meta.url), "utf8");
+  const lock = source.indexOf("await lockVendorCheck(");
+  assert.ok(lock > 0 && lock < source.indexOf("UPDATE contract_rate"));
+});
