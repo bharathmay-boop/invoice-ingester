@@ -54,3 +54,29 @@ test("the demo closes as soon as one record is real", { skip }, async () => {
   assert.match(shut.headers.get("location") ?? "", /\/login/);
   assert.match(shut.headers.get("set-cookie") ?? "", new RegExp(`^${sessionCookie.name}=;`));
 });
+
+test("a seeded draft stays demo data only while nothing in it was changed", async () => {
+  const { stillSeeded } = await import("../lib/demo/untouched.ts");
+  const { parseExtraction } = await import("../lib/extract/schema.ts");
+  const extracted = {
+    vendor_name: "Acme", vendor_address: null, tax_id: null, tax_id_kind: null,
+    invoice_number: "D-1", invoice_date: "2026-04-01", currency: "INR",
+    line_items: [{ description: "Paper", item_code: null, quantity: 1, unit: null, unit_price: 100, amount: 100 }],
+    subtotal: 100, taxes: [], taxes_read: true, adjustments: [], total: 100,
+  };
+  const parsed = parseExtraction(extracted);
+  assert.ok(parsed.ok);
+  assert.equal(stillSeeded({ is_demo: true, extracted }, parsed.data), true);
+  assert.equal(stillSeeded({ is_demo: true, extracted }, { ...parsed.data, vendor_name: "A real supplier" }), false);
+  assert.equal(stillSeeded({ is_demo: false, extracted }, parsed.data), false);
+  const actions = await readFile(new URL("../app/review/[id]/actions.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(actions, /draft\.is_demo,\s*\n\s*\]/);
+  assert.match(actions, /stillSeeded\(draft, invoice\)/);
+});
+
+test("a closed demo session is turned away from the home page too", { skip }, async () => {
+  const home = await proxy(
+    new NextRequest("http://localhost/", { headers: { cookie: `${sessionCookie.name}=${await mintDemoSession()}` } }),
+  );
+  assert.equal(home.status, 307);
+});

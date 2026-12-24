@@ -46,7 +46,7 @@ export async function proxy(request: NextRequest) {
   if (role === "demo") {
     // A demo session outlives the day real records arrive, so it is asked on
     // every request, not only when the session is issued (#311).
-    if (pathname !== "/" && !(await demoAllowed())) {
+    if (!(await demoAllowed())) {
       const out = pathname.startsWith("/api/")
         ? NextResponse.json({ error: "The demo is closed." }, { status: 401 })
         : NextResponse.redirect(new URL("/login", request.url));
