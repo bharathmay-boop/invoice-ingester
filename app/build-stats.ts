@@ -4,8 +4,8 @@
  * fails if the test count is ever higher than the suite's real one.
  */
 export const BUILD_STATS = {
-  asOf: "2026-10-23",
-  tests: 458,
+  asOf: "2026-12-24",
+  tests: 563,
   testFiles: 59,
   pullRequests: 94,
   issuesClosed: 121,
