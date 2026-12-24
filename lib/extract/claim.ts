@@ -26,3 +26,22 @@ export async function keepAnswer(url: string, answer: unknown): Promise<void> {
 export async function releaseClaim(url: string): Promise<void> {
   await query("UPDATE upload SET claimed_at = NULL WHERE blob_url = $1", [url]);
 }
+
+/** Read and paid for, but not yet saved as drafts. Offered again, free. */
+export async function listUnsaved(): Promise<{ url: string; name: string }[]> {
+  return query<{ url: string; name: string }>(
+    "SELECT blob_url AS url, file_name AS name FROM upload WHERE answer IS NOT NULL ORDER BY file_name",
+  );
+}
+
+/** The provider has been paid, so one dropped connection is not allowed to lose it. */
+export async function keepAnswerTrying(url: string, answer: unknown, tries = 3): Promise<void> {
+  for (let n = 1; ; n += 1) {
+    try {
+      return await keepAnswer(url, answer);
+    } catch (error) {
+      if (n >= tries) throw error;
+      await new Promise((done) => setTimeout(done, 500 * n));
+    }
+  }
+}
