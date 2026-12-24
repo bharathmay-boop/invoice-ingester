@@ -9,6 +9,7 @@ import { STATE_ENTER } from "@/lib/reveal.ts";
 import { after } from "next/server.js";
 import { track } from "@/lib/analytics/server.ts";
 import { impactBucket } from "@/lib/analytics/value.ts";
+import { printedUnit } from "@/lib/units.ts";
 import { cookies } from "next/headers";
 import { Button } from "@/components/ui/button";
 import { isValidSession, sessionCookie } from "@/lib/auth.ts";
@@ -51,10 +52,15 @@ export default async function Finding({ params }: { params: Promise<{ lineId: st
   );
 
   const tag = TAGS[finding.variance_tag as Tag];
-  // From the engine's own figure, so units it would not compare show no
-  // difference here either.
+  // Only when the check put a figure on it and both prices are per the same
+  // unit. The agreed rate is stored in its own unit, so anything else would be
+  // subtracting a price per kg from a price per g.
+  const sameUnit = printedUnit(finding.unit) === printedUnit(finding.contract_unit);
+  const agreedUnit = finding.contract_unit ?? finding.unit;
   const over =
-    finding.variance_impact !== null && finding.quantity ? finding.variance_impact / finding.quantity : null;
+    finding.variance_impact !== null && finding.variance_contracted !== null && sameUnit
+      ? finding.unit_price - finding.variance_contracted
+      : null;
 
   return (
     <article className={STATE_ENTER}>
@@ -86,7 +92,7 @@ export default async function Finding({ params }: { params: Promise<{ lineId: st
       {finding.variance_contracted !== null && (
         <dl className="mt-6 grid gap-x-8 gap-y-3 sm:grid-cols-2">
           <Row label="Billed" value={`${unitMoney(finding.unit_price, finding.currency)}${finding.unit ? ` per ${finding.unit}` : ""}`} />
-          <Row label="Contracted" value={`${unitMoney(finding.variance_contracted, finding.currency)}${finding.unit ? ` per ${finding.unit}` : ""}`} />
+          <Row label="Contracted" value={`${unitMoney(finding.variance_contracted, finding.currency)}${agreedUnit ? ` per ${agreedUnit}` : ""}`} />
           {over !== null && (
             <Row
               label="Difference"
@@ -140,6 +146,8 @@ export default async function Finding({ params }: { params: Promise<{ lineId: st
           <form action={acceptFinding}>
             <input type="hidden" name="lineId" value={finding.line_id} />
             <input type="hidden" name="accept" value={finding.finding_open ? "yes" : "no"} />
+            <input type="hidden" name="tag" value={finding.variance_tag} />
+            <input type="hidden" name="impact" value={finding.variance_impact ?? ""} />
             <Button type="submit" size="sm" variant={finding.finding_open ? "default" : "outline"}>
               {finding.finding_open ? "Accept this charge" : "Undo"}
             </Button>

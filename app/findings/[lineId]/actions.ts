@@ -11,7 +11,13 @@ export async function acceptFinding(form: FormData): Promise<void> {
   if (!(await isValidSession(jar.get(sessionCookie.name)?.value))) return;
   const lineId = String(form.get("lineId"));
   if (!isUuid(lineId)) return;
-  await setAccepted(lineId, form.get("accept") === "yes");
+  const impact = String(form.get("impact") ?? "");
+  await setAccepted(
+    lineId,
+    form.get("accept") === "yes"
+      ? { tag: String(form.get("tag")), impact: impact === "" ? null : Number(impact) }
+      : null,
+  );
   // A change that did not apply shows as the page reloading with what is true.
   revalidatePath("/findings", "layout");
   revalidatePath("/invoices", "layout");

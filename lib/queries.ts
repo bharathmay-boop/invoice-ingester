@@ -451,6 +451,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
   source_page: number | null;
   source_quote: string | null;
   contract_id: string | null;
+  contract_unit: string | null;
   invoice_status: string;
   accepted_at: Date | null;
   finding_open: boolean;
@@ -460,6 +461,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
     source_page: number | null;
     source_quote: string | null;
     contract_id: string | null;
+    contract_unit: string | null;
     invoice_status: string;
     accepted_at: Date | null;
     finding_open: boolean;
@@ -471,7 +473,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
             li.variance_tag, li.variance_contracted::float, li.variance_impact::float,
             li.variance_reason,
             c.title AS contract_title, c.id AS contract_id,
-            r.source_page, r.source_quote,
+            r.source_page, r.source_quote, r.unit AS contract_unit,
             i.status AS invoice_status, li.accepted_at, li.finding_open
      FROM line_item li
      JOIN invoice i ON i.id = li.invoice_id

@@ -136,8 +136,10 @@ test("accepting a finding releases the invoice, until the answer changes", { ski
   await db!.query("UPDATE line_item SET variance_impact = 20 WHERE id = $1", [line.id]);
   const open = (await lists!.countFindings())[0].n;
 
-  assert.equal(await setAccepted(line.id, true), true);
-  assert.equal(await setAccepted(line.id, true), false);
+  // An amount that was never on the screen is not accepted.
+  assert.equal(await setAccepted(line.id, { tag: "billed_above_contract", impact: 5 }), false);
+  assert.equal(await setAccepted(line.id, { tag: "billed_above_contract", impact: 20 }), true);
+  assert.equal(await setAccepted(line.id, { tag: "billed_above_contract", impact: 20 }), false);
   assert.equal((await lists!.countFindings())[0].n, open - 1);
   assert.equal(await life!.changeInvoice(id, "pay", "2026-04-05"), true);
 
