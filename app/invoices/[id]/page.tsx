@@ -5,6 +5,11 @@ import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { getInvoice } from "@/lib/invoices/queries.ts";
 import { isUuid } from "@/lib/invoices/filter.ts";
 import { TAGS } from "@/lib/contracts/tags.ts";
+import { HOLDS_INVOICE } from "@/lib/contracts/recompute.ts";
+import { STATE, stateOf, type InvoiceState } from "@/lib/invoices/next-step.ts";
+import { DEFAULT_TOLERANCE_RUPEES, describeDiscrepancy, validateArithmetic } from "@/lib/extract/validate.ts";
+import { getSetting } from "@/lib/settings/store.ts";
+import { NextStep } from "./next-step.tsx";
 import type { Tag } from "@/lib/contracts/variance.ts";
 import { formatDate, money, unitMoney } from "@/lib/format.ts";
 import {
@@ -36,10 +41,43 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
   const signedIn = await isValidSession(jar.get(sessionCookie.name)?.value);
   const dated = formatDate(invoice.invoice_date);
 
+  const blocking = invoice.lines.filter((line) =>
+    (HOLDS_INVOICE as readonly string[]).includes(line.variance_tag ?? ""),
+  );
+  const state = stateOf({ ...invoice, blocking: blocking.length });
+  const sentences: Record<InvoiceState, () => string | Promise<string>> = {
+    void: () => "Voided. It is not counted anywhere.",
+    disagrees: async () => {
+      // Worked out again from what was saved, so the reason is on the screen
+      // rather than only the fact.
+      const tolerance = (await getSetting<number>("rounding_tolerance")) ?? DEFAULT_TOLERANCE_RUPEES;
+      const problems = validateArithmetic(
+        {
+          invoice_number: invoice.invoice_number,
+          currency: invoice.currency,
+          subtotal: invoice.subtotal,
+          total: invoice.total,
+          taxes: invoice.taxes,
+          adjustments: invoice.adjustments,
+          taxes_read: true,
+          line_items: invoice.lines,
+        } as unknown as Parameters<typeof validateArithmetic>[0],
+        tolerance,
+      ).discrepancies.map((d) => describeDiscrepancy(d));
+      return problems.join(" ") || "This invoice was saved without passing its checks. Compare it with the original.";
+    },
+    paid: () => `Paid on ${formatDate(invoice.paid_on!)}.`,
+    held: () => `On hold: ${invoice.hold_reason}`,
+    finding: () =>
+      `On hold. ${blocking.length === 1 ? "One line disagrees" : `${blocking.length} lines disagree`} with the contract.`,
+    ready: () => "Everything checks out. Ready to pay.",
+  };
+  const sentence = await sentences[state]();
+
   return (
     <Page title={`Invoice ${invoice.invoice_number}`} lead={`${invoice.vendor_name}, ${dated}`}>
       <div className="flex flex-wrap items-center gap-3">
-        <StatusBadge status={invoice.status} />
+        <StatusBadge status={invoice.status} state={STATE[state]} />
         {signedIn && (
           <InvoiceOriginal
             invoiceNumber={invoice.invoice_number}
@@ -53,6 +91,16 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
           {invoice.vendor_name}
         </Link>
       </div>
+
+      {signedIn && (
+        <NextStep
+          invoiceId={invoice.id}
+          state={state}
+          sentence={sentence}
+          reviewLine={state === "finding" ? blocking[0].id : null}
+          today={new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}
+        />
+      )}
 
       <h2 className="mt-8 text-lg font-semibold">Lines</h2>
       {invoice.lines.length === 0 ? (

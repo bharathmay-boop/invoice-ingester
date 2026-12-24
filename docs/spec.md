@@ -298,6 +298,25 @@ The borderline matches, one card each: what the invoice called it, what the cata
 
 Accepting links the line at the score it was accepted on. Rejecting leaves it unlinked and records the answer, so the same question is not asked again tomorrow. Both write the decision and the link in one transaction, and the first answer wins if two arrive at once. The nav carries the waiting count, since a queue nobody can see is a queue nobody empties.
 
+### After an invoice is saved
+
+The invoice page shows one sentence on where the invoice stands and one main action. First match wins:
+
+| State | Main action | Also |
+|---|---|---|
+| Void | Restore | |
+| Figures disagree | Accept as printed | Void |
+| Paid | Undo paid | Void |
+| On hold, set by hand | Release hold | Void |
+| On hold, contract finding | Review the difference | Void |
+| Ready to pay | Mark as paid | Put on hold, Void |
+
+"Mark as paid" records a payment made elsewhere. Nothing is sent to a bank or an accounting system.
+A finding holds an invoice when the line is billed above the contract, outside its period, or not in it.
+Billed below does not hold. A finding that appears after payment does not undo the payment.
+A void invoice stays on record and is left out of spend, price history and findings.
+Ready and held are worked out from the stored columns and line tags, never stored.
+
 ## 9. Version two, contracts
 
 A contract carries a vendor, a period, and agreed rates per catalogue item. Invoices link to the contract in force on their date, and a billed unit price that disagrees with the contracted rate is flagged.

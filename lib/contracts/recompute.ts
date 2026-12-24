@@ -119,13 +119,13 @@ export async function recomputeOn(
 /**
  * Which tags hold an invoice back from being confirmed.
  *
- * `units_differ` is not among them: there is nothing for a person to approve,
+ * Billed below contract is not among them: nobody needs to approve paying
+ * less. `units_differ` is not either: there is nothing for a person to approve,
  * because the product is saying it cannot compare rather than that something
  * is wrong. `matches_contract` is the whole point and holds nothing.
  */
 export const HOLDS_INVOICE = [
   "billed_above_contract",
-  "billed_below_contract",
   "outside_contract_period",
   "not_in_contract",
 ] as const;

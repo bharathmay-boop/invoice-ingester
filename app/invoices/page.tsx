@@ -4,6 +4,7 @@ import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { listVendorChoices } from "@/lib/queries.ts";
 import { listInvoices } from "@/lib/invoices/queries.ts";
 import { INVOICE_PAGE, parseInvoiceFilter } from "@/lib/invoices/filter.ts";
+import { STATE, stateOf } from "@/lib/invoices/next-step.ts";
 import { formatDate, money } from "@/lib/format.ts";
 import { Empty, Page, StatusBadge } from "../ui.tsx";
 import { InvoiceOriginal } from "../invoice-original.tsx";
@@ -84,7 +85,7 @@ export default async function Invoices({
                         {invoice.findings} {invoice.findings === 1 ? "finding" : "findings"}
                       </span>
                     )}
-                    <StatusBadge status={invoice.status} />
+                    <StatusBadge status={invoice.status} state={STATE[stateOf(invoice)]} />
                     <span className="font-semibold tabular-nums">
                       {money(invoice.total, invoice.currency)}
                     </span>

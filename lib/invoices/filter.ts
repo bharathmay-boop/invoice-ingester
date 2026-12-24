@@ -25,7 +25,7 @@ function one(value: string | string[] | undefined): string | undefined {
 }
 
 /** A real calendar date: 2026-02-31 matches the shape and is not one. */
-function realDate(value: string | undefined): string | null {
+export function realDate(value: string | undefined): string | null {
   // Year zero round-trips through JavaScript and is refused by Postgres, so it
   // would pass here and fail in the query.
   if (!value || !DATE.test(value) || value.startsWith("0000-")) return null;

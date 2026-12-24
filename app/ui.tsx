@@ -39,8 +39,16 @@ export function Stat({
   );
 }
 
-export function StatusBadge({ status }: { status: string }) {
-  const known = STATUS[status as InvoiceStatus];
+export function StatusBadge({
+  status,
+  state,
+}: {
+  status: string;
+  /** Where the invoice stands now, when the screen knows more than the status. */
+  state?: { label: string; tone: "neutral" | "warning" | "good" };
+}) {
+  const known: { label: string; tone: "neutral" | "warning" | "good"; meaning?: string } | undefined =
+    state ?? STATUS[status as InvoiceStatus];
   if (!known) return <span className="text-xs opacity-70">{status}</span>;
 
   const tone = {

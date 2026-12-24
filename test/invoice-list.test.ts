@@ -35,6 +35,7 @@ before(async () => {
     total numeric(14,2) NOT NULL DEFAULT 0,
     status text NOT NULL DEFAULT 'confirmed',
     blob_url text, content_type text, first_page integer,
+    paid_on date, hold_reason text,
     created_at timestamptz NOT NULL DEFAULT now())`);
   await db.query(`CREATE TABLE line_item (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
