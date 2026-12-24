@@ -35,6 +35,16 @@ export async function mergeItems(keepId: string, mergeId: string): Promise<Merge
   try {
     await client.query("BEGIN");
 
+    // Both items' rates and purchases change what these suppliers' invoices say.
+    const { rows: affected } = await client.query<{ vendor_id: string }>(
+      `SELECT i.vendor_id FROM line_item li JOIN invoice i ON i.id = li.invoice_id WHERE li.item_id IN ($1, $2)
+       UNION SELECT vendor_id FROM contract_rate WHERE item_id IN ($1, $2) AND vendor_id IS NOT NULL
+       ORDER BY vendor_id`,
+      [keepId, mergeId],
+    );
+    // Suppliers before items, the order a change to one line takes them in.
+    for (const { vendor_id } of affected) await lockVendorCheck(client, vendor_id);
+
     // Locked in a fixed order, smallest id first, so two merges naming the
     // same pair from opposite sides cannot each hold what the other needs.
     const [first, second] = [keepId, mergeId].sort();
@@ -46,15 +56,6 @@ export async function mergeItems(keepId: string, mergeId: string): Promise<Merge
       await client.query("ROLLBACK");
       return { ok: false, reason: "not_found" };
     }
-
-    // Both items' rates and purchases change what these suppliers' invoices say.
-    const { rows: affected } = await client.query<{ vendor_id: string }>(
-      `SELECT i.vendor_id FROM line_item li JOIN invoice i ON i.id = li.invoice_id WHERE li.item_id IN ($1, $2)
-       UNION SELECT vendor_id FROM contract_rate WHERE item_id IN ($1, $2) AND vendor_id IS NOT NULL
-       ORDER BY vendor_id`,
-      [keepId, mergeId],
-    );
-    for (const { vendor_id } of affected) await lockVendorCheck(client, vendor_id);
 
     const moved = await client.query(
       "UPDATE line_item SET item_id = $1 WHERE item_id = $2",
