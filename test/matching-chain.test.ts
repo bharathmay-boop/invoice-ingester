@@ -9,6 +9,8 @@
 // under test is the matching, and a constructed invoice exercises that exactly
 // as well as a found one.
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { after, before, beforeEach, test } from "node:test";
 
 const configured = Boolean(process.env.DATABASE_URL);
@@ -29,65 +31,12 @@ const thresholds = { link: 0.85, suggest: 0.6 };
 before(async () => {
   if (!db) return;
   await db.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
-  await db.query(`
-    CREATE TABLE vendor (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      name text NOT NULL,
-      normalized_name text NOT NULL,
-      normalized_address text NOT NULL DEFAULT ''
-    )`);
-  await db.query(`
-    CREATE TABLE invoice (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      vendor_id uuid NOT NULL REFERENCES vendor (id),
-      invoice_number text NOT NULL,
-      invoice_date date NOT NULL,
-      currency text NOT NULL DEFAULT 'INR',
-      status text NOT NULL DEFAULT 'confirmed'
-    )`);
-  await db.query(`
-    CREATE TABLE item (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      canonical_name text NOT NULL,
-      normalized_name text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now()
-    )`);
-  await db.query("CREATE INDEX ON item USING gin (normalized_name gin_trgm_ops)");
-  await db.query(`
-    CREATE TABLE item_alias (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      item_id uuid NOT NULL REFERENCES item (id) ON DELETE CASCADE,
-      alias text NOT NULL,
-      normalized_name text NOT NULL,
-      created_at timestamptz NOT NULL DEFAULT now(),
-      UNIQUE (normalized_name)
-    )`);
-  await db.query("CREATE INDEX ON item_alias USING gin (normalized_name gin_trgm_ops)");
-  await db.query(`
-    CREATE TABLE line_item (
-      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-      invoice_id uuid NOT NULL REFERENCES invoice (id) ON DELETE CASCADE,
-      raw_description text NOT NULL,
-      hsn_code text,
-      quantity numeric(12,3) NOT NULL,
-      unit text,
-      unit_price numeric(14,4) NOT NULL,
-      amount numeric(14,2) NOT NULL,
-      item_id uuid REFERENCES item (id),
-      match_confidence numeric(4,3)
-    )`);
-  await db.query(`
-    CREATE TABLE match_suggestion (
-      line_item_id uuid PRIMARY KEY REFERENCES line_item (id) ON DELETE CASCADE,
-      item_id uuid NOT NULL REFERENCES item (id) ON DELETE CASCADE,
-      score numeric(4,3) NOT NULL,
-      decision text CHECK (decision IN ('accepted', 'rejected')),
-      created_at timestamptz NOT NULL DEFAULT now(),
-      decided_at timestamptz
-    )`);
-  await db.query(`CREATE TABLE setting (
-    key text PRIMARY KEY, value jsonb NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now())`);
+  // The real schema: these paths now re-check contracts, which reads most of it.
+  const dir = fileURLToPath(new URL("../db/migrations/", import.meta.url));
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.query(await readFile(dir + file, "utf8"));
+  }
+  await db.query("ALTER TABLE invoice ALTER subtotal SET DEFAULT 0, ALTER total SET DEFAULT 0");
 });
 
 beforeEach(async () => {

@@ -25,6 +25,9 @@ import { InvoiceOriginal } from "../../invoice-original.tsx";
 import { DemoNotice } from "../../demo-notice.tsx";
 import { SavedNotice } from "../../saved-notice.tsx";
 import { savedFrom } from "@/lib/save-ack.ts";
+import { Button } from "@/components/ui/button";
+import { changeLineItemAction } from "./line-item-actions.ts";
+import { listItemChoices } from "@/lib/queries.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +51,7 @@ export default async function InvoiceDetail({
   const jar = await cookies();
   const signedIn = await isValidSession(jar.get(sessionCookie.name)?.value);
   const dated = formatDate(invoice.invoice_date);
+  const items = signedIn ? await listItemChoices() : [];
 
   const blocking = invoice.lines.filter((line) =>
     line.finding_open && (HOLDS_INVOICE as readonly string[]).includes(line.variance_tag ?? ""),
@@ -142,6 +146,30 @@ export default async function InvoiceDetail({
                       </Link>
                     ) : (
                       <span className="text-xs opacity-60">Not matched to an item</span>
+                    )}
+                    {signedIn && state !== "void" && (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer opacity-70">Change item</summary>
+                        <form action={changeLineItemAction} className="mt-2 flex flex-wrap items-center gap-2">
+                          <input type="hidden" name="lineId" value={line.id} />
+                          <select
+                            name="itemId"
+                            aria-label={`Item for ${line.raw_description}`}
+                            defaultValue={line.item_id ?? "new"}
+                            className="border-input bg-background h-8 max-w-56 rounded-md border px-2"
+                          >
+                            <option value="new">New item: {line.raw_description}</option>
+                            {items.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                          <Button type="submit" size="xs" variant="outline">
+                            Save
+                          </Button>
+                        </form>
+                      </details>
                     )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">

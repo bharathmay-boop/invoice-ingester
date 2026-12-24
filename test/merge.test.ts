@@ -1,6 +1,8 @@
 // Merging is the undo for a wrong automatic link. If it leaves a line pointing
 // at an item that no longer exists, a price history quietly loses purchases.
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 const configured = Boolean(process.env.DATABASE_URL);
@@ -8,6 +10,7 @@ const skip = configured ? false : "no DATABASE_URL, run `vercel env pull`";
 
 const SCHEMA = `test_${Math.random().toString(36).slice(2, 10)}`;
 process.env.DATABASE_SCHEMA = SCHEMA;
+process.env.SETTINGS_MASTER_KEY ??= Buffer.alloc(32, 5).toString("base64");
 process.env.DATABASE_URL = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 
 const db = configured ? await import("../lib/db.ts") : null;
@@ -16,20 +19,20 @@ const merge = configured ? await import("../lib/items/merge.ts") : null;
 before(async () => {
   if (!db) return;
   await db.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
-  await db.query(`CREATE TABLE item (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    canonical_name text NOT NULL)`);
-  await db.query(`CREATE TABLE line_item (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    raw_description text NOT NULL,
-    item_id uuid REFERENCES item (id))`);
-  await db.query(`CREATE TABLE match_suggestion (
-    line_item_id uuid PRIMARY KEY REFERENCES line_item (id) ON DELETE CASCADE,
-    item_id uuid NOT NULL REFERENCES item (id) ON DELETE CASCADE,
-    score numeric(4,3) NOT NULL,
-    decision text,
-    created_at timestamptz NOT NULL DEFAULT now(),
-    decided_at timestamptz)`);
+  // The real schema: these paths now re-check contracts, which reads most of it.
+  const dir = fileURLToPath(new URL("../db/migrations/", import.meta.url));
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.query(await readFile(dir + file, "utf8"));
+  }
+  // Lines here are written bare; they all belong to one invoice.
+  const [v] = await db.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('v','v') RETURNING id");
+  const [i] = await db.query<{ id: string }>(
+    "INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status) VALUES ($1,'1','2026-05-01',0,0,'confirmed') RETURNING id",
+    [v.id],
+  );
+  await db.query(`ALTER TABLE line_item ALTER invoice_id SET DEFAULT '${i.id}',
+    ALTER quantity SET DEFAULT 1, ALTER unit_price SET DEFAULT 1, ALTER amount SET DEFAULT 1`);
+  await db.query("ALTER TABLE item ALTER normalized_name SET DEFAULT gen_random_uuid()::text");
 });
 
 after(async () => {
