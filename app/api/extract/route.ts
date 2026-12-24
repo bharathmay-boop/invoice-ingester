@@ -2,9 +2,10 @@ import { get } from "@vercel/blob";
 import { NextResponse, type NextRequest } from "next/server.js";
 import { cookies } from "next/headers";
 import { isValidSession, sessionCookie } from "@/lib/auth.ts";
-import { pool, query } from "@/lib/db.ts";
+import { query } from "@/lib/db.ts";
 import { discardUpload } from "@/lib/blob.ts";
-import { claimUpload, keepAnswer, releaseClaim } from "@/lib/extract/claim.ts";
+import { saveDrafts } from "@/lib/extract/save-drafts.ts";
+import { claimUpload, keepAnswerTrying, releaseClaim } from "@/lib/extract/claim.ts";
 import { extractWithAnthropic } from "@/lib/extract/anthropic.ts";
 import { extractWithOpenRouter } from "@/lib/extract/openrouter.ts";
 import { DEFAULT_ANTHROPIC_MODEL, getProvider, MODEL_SETTING } from "@/lib/extract/provider.ts";
@@ -80,7 +81,7 @@ export async function POST(request: NextRequest) {
   const claimed = await claimUpload<Outcome>(url);
   if (!claimed) {
     return NextResponse.json(
-      { error: "That file was not uploaded here, or has already been read." },
+      { error: "That file is being read or has already been saved. Reload to see it." },
       { status: 404 },
     );
   }
@@ -89,6 +90,8 @@ export async function POST(request: NextRequest) {
   // answered, a failure deletes the file, since nothing was bought. After, both
   // are kept so the save can be tried again without paying twice (#320).
   let kept = claimed.answer !== null;
+  let stored_answer = kept;
+  let charged: Outcome["cost"] = null;
   try {
     const provider = await getProvider();
 
@@ -160,9 +163,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!kept) {
-      await keepAnswer(url, { outcome, cost });
+    if (!claimed.answer) {
+      // Paid for from here on, whether or not the next write works.
       kept = true;
+      charged = cost;
+      await keepAnswerTrying(url, { outcome, cost });
+      stored_answer = true;
     }
 
     const tolerance =
@@ -177,41 +183,10 @@ export async function POST(request: NextRequest) {
       drafts.push({ found, discrepancies: checks.discrepancies });
     }
 
-    // All or none. Half the invoices of a file saved as drafts, with the
-    // original then deleted by the catch below, would leave drafts pointing at
-    // nothing.
-    const client = await pool.connect();
-    const ids: string[] = [];
-    try {
-      await client.query("BEGIN");
-      for (const { found, discrepancies } of drafts) {
-        const { rows } = await client.query<{ id: string }>(
-          `INSERT INTO draft (blob_url, file_name, content_type, extracted, discrepancies,
-                              status, extraction_meta, first_page, last_page)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-          [
-            url,
-            name,
-            contentType,
-            JSON.stringify(found.invoice),
-            JSON.stringify(discrepancies),
-            discrepancies.length ? "needs_review" : "checks_passed",
-            JSON.stringify(outcome.meta),
-            found.first_page,
-            found.last_page,
-          ],
-        );
-        ids.push(rows[0].id);
-      }
-      // The drafts own the file from here.
-      await client.query("DELETE FROM upload WHERE blob_url = $1", [url]);
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    const ids = await saveDrafts(
+      { url, name, contentType, meta: outcome.meta },
+      drafts,
+    );
 
     // Ownership has transferred. The drafts share the blob from here, and it
     // goes when the last of them is discarded.
@@ -236,7 +211,14 @@ export async function POST(request: NextRequest) {
     if (kept) {
       await releaseClaim(url).catch(() => console.error("upload_release_failed"));
       return NextResponse.json(
-        { error: "The invoice was read but not saved. Trying again costs nothing.", retry: true },
+        {
+          error: stored_answer
+            ? "The invoice was read but not saved. Trying again costs nothing."
+            : "The invoice was read but not saved, and the reading could not be kept. Trying again reads it again.",
+          retry: true,
+          // This call's charge; a retry from the kept reading adds nothing.
+          cost: charged,
+        },
         { status: 500 },
       );
     }

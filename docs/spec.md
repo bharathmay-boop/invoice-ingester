@@ -296,7 +296,7 @@ Focus starts on the first field, so a review begins by reading rather than by hu
 
 The borderline matches, one card each: what the invoice called it, what the catalogue calls the candidate, and how alike they are. The two names are what the decision is made on, so the score is a note rather than the headline.
 
-Accepting links the line at the score it was accepted on. Rejecting leaves it unlinked and records the answer, so the same question is not asked again tomorrow. Both write the decision and the link in one transaction, and the first answer wins if two arrive at once. The nav carries the waiting count, since a queue nobody can see is a queue nobody empties.
+Accepting links the line at the score it was accepted on. Rejecting gives the line an item of its own and records the answer, so the same question is not asked again tomorrow. Both write the decision and the link in one transaction, and the first answer wins if two arrive at once. The nav carries the waiting count, since a queue nobody can see is a queue nobody empties.
 
 ### After an invoice is saved
 

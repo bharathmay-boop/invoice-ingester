@@ -131,5 +131,6 @@ test("two tabs answering at once, only one wins", { skip }, async () => {
     [lineId],
   );
   const [line] = await lineRow(lineId);
-  assert.equal(line.item_id === null, row.decision === "rejected");
+  const [on] = await db!.query<{ canonical_name: string }>("SELECT canonical_name FROM item WHERE id = $1", [line.item_id]);
+  assert.equal(on.canonical_name, row.decision === "rejected" ? "Stapler HD45" : "Stapler HD-45");
 });

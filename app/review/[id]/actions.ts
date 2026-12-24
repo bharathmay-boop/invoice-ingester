@@ -16,7 +16,7 @@ import { releaseDraft } from "@/lib/blob.ts";
 import { upsertInvoiceVendor } from "@/lib/vendors/upsert.ts";
 import { stillSeeded } from "@/lib/demo/untouched.ts";
 import { track } from "@/lib/analytics/server.ts";
-import { loadTolerance, recomputeOn } from "@/lib/contracts/recompute.ts";
+import { loadTolerance, lockVendorCheck, recomputeOn } from "@/lib/contracts/recompute.ts";
 
 export type SaveResult = { ok: false; message: string; duplicateId?: string } | null;
 
@@ -145,6 +145,8 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     savedId = saved.rows[0].id;
 
     await lockItemNames(client, invoice.line_items.map((l) => l.description));
+    // Before the lines reference any item, the order a merge takes them in.
+    await lockVendorCheck(client, vendorId);
     for (const line of invoice.line_items) {
       await saveLine(client, savedId, line, thresholds, { demo: demoRecord });
     }

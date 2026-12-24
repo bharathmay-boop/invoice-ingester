@@ -10,6 +10,7 @@ import { ContractDropzone } from "../contracts/contract-dropzone.tsx";
 import { CONTRACT_READER_SECRET } from "@/lib/contracts/read.ts";
 import { uploadKind } from "@/lib/upload-kind.ts";
 import { listWaitingDrafts } from "@/lib/drafts.ts";
+import { listUnsaved } from "@/lib/extract/claim.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export default async function Upload({
   const ready = signedIn && key.present;
   const contractKey = await describeSecret(CONTRACT_READER_SECRET);
   const waiting = signedIn ? await listWaitingDrafts() : [];
+  const unsaved = signedIn ? await listUnsaved() : [];
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
@@ -64,7 +66,7 @@ export default async function Upload({
                 , then come back.
               </Notice>
             )}
-            <Dropzone enabled={ready} estimate={estimate} />
+            <Dropzone enabled={ready} estimate={estimate} unsaved={unsaved} />
             {waiting.length > 0 && (
               <section className="mt-10">
                 <h2 className="text-sm font-medium">Waiting for your review</h2>

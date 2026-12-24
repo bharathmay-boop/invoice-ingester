@@ -48,4 +48,19 @@ test("a kept reading is not paid for again, and the file is not deleted", async 
   const route = await readFile(new URL("../app/api/extract/route.ts", import.meta.url), "utf8");
   assert.match(route, /claimed\.answer \?\? /);
   assert.match(route, /if \(kept\)[\s\S]{0,120}releaseClaim\(url\)/);
+  assert.match(route, /kept = true;[\s\S]{0,80}await keepAnswerTrying/);
+});
+
+test("a failed draft save leaves the reading to be saved again, once", { skip }, async () => {
+  const { saveDrafts } = await import("../lib/extract/save-drafts.ts");
+  await db!.query("INSERT INTO upload (blob_url, file_name, content_type, answer) VALUES ('r','r.pdf','application/pdf','{}')");
+  const file = { url: "r", name: "r.pdf", contentType: "application/pdf", meta: {} };
+  const draft = { found: { invoice: {} as never, first_page: 1, last_page: 1 }, discrepancies: [] };
+  // The second row is refused by the database, so neither is stored.
+  await assert.rejects(saveDrafts(file, [draft, { ...draft, found: { ...draft.found, first_page: "x" as never } }]));
+  assert.ok((await claim!.listUnsaved()).some((u) => u.url === "r"));
+  assert.equal((await saveDrafts(file, [draft])).length, 1);
+  assert.ok(!(await claim!.listUnsaved()).some((u) => u.url === "r"));
+  const [row] = await db!.query<{ n: number }>("SELECT count(*)::int AS n FROM draft WHERE blob_url = 'r'");
+  assert.equal(row.n, 1);
 });

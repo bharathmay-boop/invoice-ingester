@@ -126,11 +126,29 @@ const STAGE_TEXT: Record<Stage, string> = {
   failed: "Failed",
 };
 
-export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Estimate }) {
+export function Dropzone({
+  enabled,
+  estimate,
+  unsaved = [],
+}: {
+  enabled: boolean;
+  estimate: Estimate;
+  /** Read earlier and not saved; offered again so a reload does not lose them. */
+  unsaved?: { url: string; name: string }[];
+}) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const [items, setItems] = useState<Item[]>([]);
+  const [items, setItems] = useState<Item[]>(() =>
+    unsaved.map((file) => ({
+      id: file.url,
+      name: file.name,
+      size: 0,
+      stage: "failed" as Stage,
+      note: "Read but not saved. Trying again costs nothing.",
+      retryUrl: file.url,
+    })),
+  );
   // What this session has actually spent, added up from what each call cost.
   const [spent, setSpent] = useState(0);
   // A batch big enough to be worth asking about, held until it is confirmed.
@@ -156,6 +174,19 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
 
   /** Reads a stored file into drafts. Also the retry, when only the save failed. */
   async function read(id: string, url: string) {
+    try {
+      await attempt(id, url);
+    } catch (error) {
+      // A dropped connection must not leave a row spinning with no way back.
+      update(id, {
+        stage: "failed",
+        note: error instanceof Error ? error.message : "Something went wrong.",
+        retryUrl: url,
+      });
+    }
+  }
+
+  async function attempt(id: string, url: string) {
     update(id, { stage: "extracting", startedAt: clock(), retryUrl: undefined });
     const extracted = await fetch("/api/extract", {
       method: "POST",
