@@ -447,3 +447,13 @@ test("a connection that cannot be rolled back is discarded, not returned", { ski
   await assert.rejects(near!.nearMissesFor(pool, ["Blue Ballpoint Pen"], SUGGEST), /connection lost|search/);
   assert.ok(released instanceof Error, "the broken connection was handed back as an error so the pool drops it");
 });
+
+// #327. The same thing arriving between the read and the confirm is not a
+// decision for anybody: it has the same name.
+test("an item with exactly the printed name is linked without asking", { skip }, async () => {
+  const jack = await item("Hydraulic Floor Jack 2 Tonne");
+  const { contractId, rateIds } = await contractWith([{ printed: "Hydraulic Floor Jack 2 Tonne" }]);
+  assert.deepEqual(await resolve(contractId), { ok: true });
+  assert.equal((await rateRow(rateIds[0])).item_id, jack);
+  assert.equal((await names()).length, 1);
+});
