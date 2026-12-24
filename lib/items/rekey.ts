@@ -25,10 +25,13 @@ export async function rekeyItems(client: Pick<pg.ClientBase, "query">) {
     moved = false;
     const blocked: typeof pending = [];
     for (const row of left) {
+      // Another item must not hold it, and no other alias at all may: alias
+      // keys are unique, even between two names of one item.
       const taken = await client.query(
         `SELECT 1 FROM item WHERE normalized_name = $1 AND id <> $2
-         UNION ALL SELECT 1 FROM item_alias WHERE normalized_name = $1 AND item_id <> $2 LIMIT 1`,
-        [row.key, row.owner],
+         UNION ALL SELECT 1 FROM item_alias WHERE normalized_name = $1
+                     AND (item_id <> $2 OR ($3 AND id <> $4)) LIMIT 1`,
+        [row.key, row.owner, row.table === "item_alias", row.id],
       );
       if (taken.rows.length) {
         blocked.push(row);

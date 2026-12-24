@@ -63,6 +63,18 @@ test("confirming says what it found, and reopening takes it back", { skip }, asy
     client.release();
   }
   await recompute!.recomputeVariance(v);
+  // Confirmed again from another tab, with a different start.
+  const again = await db!.pool.connect();
+  try {
+    await confirm!.applyReview(again, { contractId: contract, vendorId: v, from: "2026-03-01", to: "2027-03-31" });
+  } finally {
+    again.release();
+  }
+  const [moved] = await db!.query(
+    "SELECT to_char(effective_from, 'YYYY-MM-DD') AS from, from_period_start FROM contract_rate WHERE contract_id = $1",
+    [contract],
+  );
+  assert.deepEqual(moved, { from: "2026-03-01", from_period_start: true });
   assert.deepEqual(await reopen!.contractOutcome(contract), { invoices: 1, findings: 1 });
 
   assert.equal(await reopen!.reopenContract(contract), true);
