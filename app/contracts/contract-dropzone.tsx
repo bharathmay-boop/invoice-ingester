@@ -97,6 +97,8 @@ export function ContractDropzone() {
     }
     setBusy(false);
     router.refresh();
+    // So choosing the same file again, after a failure, is seen as a change.
+    if (input.current) input.current.value = "";
   }
 
   return (

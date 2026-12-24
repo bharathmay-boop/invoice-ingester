@@ -15,6 +15,8 @@ import { readBy } from "@/lib/read-by.ts";
 import { checkEscalation } from "@/lib/contracts/escalation.ts";
 import { track } from "@/lib/analytics/server.ts";
 import { after } from "next/server.js";
+import { isUuid } from "@/lib/invoices/filter.ts";
+import { ContractState } from "./contract-state.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,7 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
   if (!role) notFound();
   const demo = role === "demo";
 
+  if (!isUuid(id)) notFound();
   const contract = await getContract(id);
   if (!contract) notFound();
 
@@ -96,6 +99,16 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
           items={items}
           near={near}
         />
+        </fieldset>
+      </Page>
+    );
+  }
+
+  if (contract.status !== "reviewed") {
+    return (
+      <Page title={contract.title} lead={`Added ${formatDate(contract.created_at)}`}>
+        <fieldset disabled={demo} className="min-w-0">
+          <ContractState contractId={contract.id} status={contract.status} failure={contract.failure} />
         </fieldset>
       </Page>
     );
