@@ -57,6 +57,11 @@ export async function loadTolerance(): Promise<number> {
   return (await getSetting<number>(TOLERANCE_SETTING)) ?? DEFAULT_TOLERANCE_PERCENT;
 }
 
+/** Held to the end of the transaction. Taking it twice is harmless. */
+export async function lockVendorCheck(client: PoolClient, vendorId: string) {
+  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`variance:${vendorId}`]);
+}
+
 /**
  * The comparison itself, on a transaction the caller already opened.
  *
@@ -78,7 +83,7 @@ export async function recomputeOn(
   vendorId: string,
   tolerance: number,
 ): Promise<number> {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`variance:${vendorId}`]);
+  await lockVendorCheck(client, vendorId);
 
   const { rows } = await client.query<{
     id: string;

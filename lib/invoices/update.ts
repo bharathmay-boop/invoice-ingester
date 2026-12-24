@@ -2,7 +2,7 @@ import "server-only";
 import { pool, query } from "../db.ts";
 import type { ExtractedInvoice } from "../extract/schema.ts";
 import { validateArithmetic } from "../extract/validate.ts";
-import { loadTolerance, recomputeOn } from "../contracts/recompute.ts";
+import { loadTolerance, lockVendorCheck, recomputeOn } from "../contracts/recompute.ts";
 import { lockItemNames, saveLine } from "../items/save-line.ts";
 import type { Thresholds } from "../items/match.ts";
 import { upsertInvoiceVendor } from "../vendors/upsert.ts";
@@ -79,6 +79,12 @@ export async function updateInvoice(
       return { ok: false, message: "A paid or void invoice cannot be edited. Undo that first." };
     }
     const vendorId = await upsertInvoiceVendor(client, invoice);
+    // Both suppliers: the one it leaves has one invoice fewer to disagree with.
+    // Their locks are taken before any line is touched, because a re-check holds
+    // one while it writes lines, and item names come first as everywhere else.
+    const vendors = [...new Set([rows[0].vendor_id, vendorId])].sort();
+    await lockItemNames(client, invoice.line_items.map((l) => l.description));
+    for (const vendor of vendors) await lockVendorCheck(client, vendor);
     await client.query(
       `UPDATE invoice SET vendor_id = $2, invoice_number = $3, invoice_date = $4, currency = $5,
               subtotal = $6, taxes = $7, adjustments = $8, total = $9, status = $10,
@@ -102,7 +108,6 @@ export async function updateInvoice(
       id,
       kept.filter(Boolean),
     ]);
-    await lockItemNames(client, invoice.line_items.map((l) => l.description));
     for (const [n, line] of invoice.line_items.entries()) {
       if (!kept[n]) {
         await saveLine(client, id, line, thresholds, { demo: false });
@@ -113,11 +118,7 @@ export async function updateInvoice(
         [kept[n], line.item_code, line.quantity, line.unit, line.unit_price, line.amount],
       );
     }
-    // Both suppliers: the one it left has one invoice fewer to disagree with.
-    // Sorted, so two edits moving opposite ways cannot wait on each other.
-    for (const vendor of [...new Set([rows[0].vendor_id, vendorId])].sort()) {
-      await recomputeOn(client, vendor, variance);
-    }
+    for (const vendor of vendors) await recomputeOn(client, vendor, variance);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
