@@ -1,6 +1,6 @@
 import "server-only";
 import { pool, query } from "../db.ts";
-import { loadTolerance, recomputeOn } from "./recompute.ts";
+import { loadTolerance, lockVendorCheck, recomputeOn } from "./recompute.ts";
 
 /** What confirming a contract led to, for the sentence on its page. */
 export async function contractOutcome(contractId: string): Promise<{ invoices: number; findings: number }> {
@@ -25,6 +25,12 @@ export async function reopenContract(contractId: string): Promise<boolean> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // The supplier before any rate row, the order an item merge takes them in.
+    const { rows: held } = await client.query<{ vendor_id: string | null }>(
+      "SELECT vendor_id FROM contract WHERE id = $1",
+      [contractId],
+    );
+    if (held[0]?.vendor_id) await lockVendorCheck(client, held[0].vendor_id);
     const { rows } = await client.query<{ vendor_id: string | null }>(
       `UPDATE contract SET status = 'ready_for_review', reviewed_at = NULL
        WHERE id = $1 AND status = 'reviewed' RETURNING vendor_id`,
