@@ -19,6 +19,6 @@ export function listWaitingDrafts(): Promise<WaitingDraft[]> {
             extracted->>'invoice_number' AS invoice_number, first_page
      FROM draft
      ORDER BY created_at, first_page, id
-     LIMIT 50`,
+`,
   );
 }

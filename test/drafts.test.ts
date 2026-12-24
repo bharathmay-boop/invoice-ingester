@@ -44,3 +44,11 @@ test("the last save in a file lands on the invoice that was saved", () => {
   const id = "7f74f3d7-7483-4deb-88ec-55a8734d98f7";
   assert.equal(afterSave(null, id), `/invoices/${id}?saved=${id}`);
 });
+
+test("every waiting draft is listed, however many there are", { skip }, async () => {
+  await db!.query(
+    `INSERT INTO draft (blob_url, file_name, content_type, extracted, status)
+     SELECT 'blob://many', 'many.pdf', 'application/pdf', '{}', 'checks_passed' FROM generate_series(1, 60)`,
+  );
+  assert.ok((await drafts!.listWaitingDrafts()).length >= 60);
+});
