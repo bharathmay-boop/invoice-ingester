@@ -10,7 +10,7 @@ import { applyDecisions, resolveRateItems } from "@/lib/contracts/items.ts";
 import { applyReview, lockReviewable } from "@/lib/contracts/confirm.ts";
 import { resolveNewContractVendor } from "@/lib/vendors/resolve.ts";
 import { track } from "@/lib/analytics/server.ts";
-import { recomputeVariance } from "@/lib/contracts/recompute.ts";
+import { loadTolerance, recomputeOn } from "@/lib/contracts/recompute.ts";
 
 export type ReviewOutcome = { ok: false; message: string } | null;
 
@@ -71,9 +71,9 @@ export async function confirmContract(
   if (to && !DATE.test(to)) return { ok: false, message: "That end date is not a date." };
   if (to && to < from) return { ok: false, message: "The end date is before the start date." };
 
-  let confirmedVendorId = "";
   // Read before a connection is held; see recomputeVariance.
   const { suggest } = await getThresholds();
+  const tolerance = await loadTolerance();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -122,8 +122,11 @@ export async function confirmContract(
     }
     await applyReview(client, { contractId, vendorId, from, to });
 
+    // Every invoice already saved from this supplier is checked now, which is
+    // the moment the epic is worth having. Inside the transaction, so a
+    // contract is never live with its invoices unchecked (#318).
+    await recomputeOn(client, vendorId, tolerance);
     await client.query("COMMIT");
-    confirmedVendorId = vendorId;
   } catch (error) {
     await client.query("ROLLBACK");
     return {
@@ -133,12 +136,6 @@ export async function confirmContract(
   } finally {
     client.release();
   }
-
-  // Every invoice already saved from this supplier is checked now, which is
-  // the moment the epic is worth having: review one contract and months of
-  // invoices answer back. Done after the commit rather than inside it, so a
-  // slow recompute cannot hold the transaction that made the contract live.
-  await recomputeVariance(confirmedVendorId);
 
   await track("contract_reviewed");
   revalidatePath(`/contracts/${contractId}`);

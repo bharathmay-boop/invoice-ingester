@@ -2,7 +2,7 @@ import "server-only";
 import type { PoolClient } from "pg";
 import { pool } from "../db.ts";
 import { getSetting, setSetting } from "../settings/store.ts";
-import { coverageFor } from "./lookup.ts";
+import { coveragesFor } from "./lookup.ts";
 import { assess, checkTolerance, DEFAULT_TOLERANCE_PERCENT, TOLERANCE_SETTING } from "./variance.ts";
 
 /**
@@ -90,29 +90,33 @@ export async function recomputeOn(
     invoice_date: string;
   }>(
     `SELECT li.id, li.item_id, li.unit, li.unit_price::float, li.quantity::float,
-            i.currency, i.invoice_date
+            i.currency, i.invoice_date::text
      FROM line_item li JOIN invoice i ON i.id = li.invoice_id
      WHERE i.vendor_id = $1`,
     [vendorId],
   );
 
-  for (const line of rows) {
-    const coverage = await coverageFor(vendorId, line.item_id, line.invoice_date, client);
-    const finding = assess(coverage, line, tolerance);
-    await client.query(
-      `UPDATE line_item
-       SET variance_tag = $2, variance_contracted = $3, variance_impact = $4,
-           variance_reason = $5
-       WHERE id = $1`,
-      [
-        line.id,
-        finding?.tag ?? null,
-        finding?.contracted ?? null,
-        finding?.impact ?? null,
-        finding?.reason ?? null,
-      ],
-    );
-  }
+  const coverages = await coveragesFor(
+    vendorId,
+    rows.map((line) => ({ itemId: line.item_id, date: line.invoice_date })),
+    client,
+  );
+  const findings = rows.map((line, i) => assess(coverages[i], line, tolerance));
+  await client.query(
+    `UPDATE line_item li
+     SET variance_tag = f.tag, variance_contracted = f.contracted,
+         variance_impact = f.impact, variance_reason = f.reason
+     FROM unnest($1::uuid[], $2::text[], $3::numeric[], $4::numeric[], $5::text[])
+       AS f(id, tag, contracted, impact, reason)
+     WHERE li.id = f.id`,
+    [
+      rows.map((line) => line.id),
+      findings.map((f) => f?.tag ?? null),
+      findings.map((f) => f?.contracted ?? null),
+      findings.map((f) => f?.impact ?? null),
+      findings.map((f) => f?.reason ?? null),
+    ],
+  );
   return rows.length;
 }
 

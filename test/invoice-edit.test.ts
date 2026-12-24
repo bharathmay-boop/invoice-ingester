@@ -63,3 +63,30 @@ test("a correction changes the same invoice, keeps the item, and can clear the d
   assert.equal(await update!.getEditable(i.id), null);
   assert.equal((await update!.updateInvoice(i.id, editable, 1, thresholds)).ok, false);
 });
+
+test("a re-check that fails saves nothing, so the error screen is telling the truth", { skip }, async () => {
+  const [v] = await db!.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('Beta','beta') RETURNING id");
+  const [i] = await db!.query<{ id: string }>(
+    `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status)
+     VALUES ($1,'B-1','2026-04-01',100,100,'confirmed') RETURNING id`,
+    [v.id],
+  );
+  await db!.query(
+    "INSERT INTO line_item (invoice_id, raw_description, quantity, unit_price, amount) VALUES ($1,'Ink',1,100,100)",
+    [i.id],
+  );
+  const editable = await update!.getEditable(i.id);
+  await db!.query(`CREATE FUNCTION ${SCHEMA}.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`);
+  await db!.query(`CREATE TRIGGER refuse BEFORE UPDATE OF variance_tag ON line_item FOR EACH ROW EXECUTE FUNCTION ${SCHEMA}.refuse()`);
+  await assert.rejects(update!.updateInvoice(i.id, { ...editable!, invoice_number: "B-2" }, 1, await match!.getThresholds()));
+  const [row] = await db!.query<{ invoice_number: string }>("SELECT invoice_number FROM invoice WHERE id = $1", [i.id]);
+  assert.equal(row.invoice_number, "B-1");
+});
+
+test("neither confirm re-checks after its commit", async () => {
+  for (const file of ["../app/review/[id]/actions.ts", "../app/contracts/[id]/review-actions.ts"]) {
+    const source = await readFile(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /recomputeVariance\(/);
+    assert.match(source, /await recomputeOn\([^;]*;\s*await client\.query\("COMMIT"\)/);
+  }
+});

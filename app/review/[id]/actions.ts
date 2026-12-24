@@ -16,7 +16,7 @@ import { releaseDraft } from "@/lib/blob.ts";
 import { upsertInvoiceVendor } from "@/lib/vendors/upsert.ts";
 import { stillSeeded } from "@/lib/demo/untouched.ts";
 import { track } from "@/lib/analytics/server.ts";
-import { recomputeVariance } from "@/lib/contracts/recompute.ts";
+import { loadTolerance, recomputeOn } from "@/lib/contracts/recompute.ts";
 
 export type SaveResult = { ok: false; message: string; duplicateId?: string } | null;
 
@@ -82,10 +82,11 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     };
   }
 
+  // Read before a connection is held; see recomputeVariance.
+  const variance = await loadTolerance();
   const client = await pool.connect();
   let savedId: string;
   let blobUrl: string;
-  let recomputeFor = "";
   try {
     await client.query("BEGIN");
 
@@ -148,8 +149,10 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     }
 
     await client.query("DELETE FROM draft WHERE id = $1", [draftId]);
+    // Checked against whatever this supplier agreed to, and saved with the
+    // invoice or not at all (#318).
+    await recomputeOn(client, vendorId, variance);
     await client.query("COMMIT");
-    recomputeFor = vendorId;
   } catch (error) {
     await client.query("ROLLBACK");
 
@@ -187,11 +190,6 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
   } finally {
     client.release();
   }
-
-  // Checked against whatever this supplier agreed to, now that the lines
-  // exist. Only reviewed rates are visible to the lookup, so a vendor with no
-  // confirmed contract gets no tags and no delay worth noticing.
-  if (recomputeFor) await recomputeVariance(recomputeFor);
 
   // Sent here rather than from the click, so the event means an invoice was
   // saved rather than that someone tried.

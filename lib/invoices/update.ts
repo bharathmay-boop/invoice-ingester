@@ -2,7 +2,7 @@ import "server-only";
 import { pool, query } from "../db.ts";
 import type { ExtractedInvoice } from "../extract/schema.ts";
 import { validateArithmetic } from "../extract/validate.ts";
-import { recomputeVariance } from "../contracts/recompute.ts";
+import { loadTolerance, recomputeOn } from "../contracts/recompute.ts";
 import { lockItemNames, saveLine } from "../items/save-line.ts";
 import type { Thresholds } from "../items/match.ts";
 import { upsertInvoiceVendor } from "../vendors/upsert.ts";
@@ -40,8 +40,9 @@ export async function updateInvoice(
   thresholds: Thresholds,
 ): Promise<UpdateResult> {
   const { status } = validateArithmetic(invoice, tolerance);
+  // Read before a connection is held; see recomputeVariance.
+  const variance = await loadTolerance();
   const client = await pool.connect();
-  let vendors: string[] = [];
   try {
     await client.query("BEGIN");
     const { rows } = await client.query<{ vendor_id: string }>(
@@ -87,8 +88,12 @@ export async function updateInvoice(
       // Settled before, so it is not asked again.
       if (kept.item_id) await client.query("DELETE FROM match_suggestion WHERE line_item_id = $1", [lineItemId]);
     }
+    // Both suppliers: the one it left has one invoice fewer to disagree with.
+    // Sorted, so two edits moving opposite ways cannot wait on each other.
+    for (const vendor of [...new Set([rows[0].vendor_id, vendorId])].sort()) {
+      await recomputeOn(client, vendor, variance);
+    }
     await client.query("COMMIT");
-    vendors = [...new Set([rows[0].vendor_id, vendorId])];
   } catch (error) {
     await client.query("ROLLBACK");
     if (typeof error === "object" && error && "code" in error && error.code === "23505") {
@@ -98,7 +103,5 @@ export async function updateInvoice(
   } finally {
     client.release();
   }
-  // Both suppliers: the one it left has one invoice fewer to disagree with.
-  for (const vendor of vendors) await recomputeVariance(vendor);
   return { ok: true };
 }
