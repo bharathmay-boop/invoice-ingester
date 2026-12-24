@@ -196,7 +196,7 @@ export function findRepeats(invoices: ExtractedInvoice[]): Set<number> {
 }
 
 /** One line per discrepancy, for the review screen and for error messages. */
-export function describeDiscrepancy(d: Discrepancy): string {
+export function describeDiscrepancy(d: Discrepancy, currency = "INR"): string {
   if (d.check === "zero_total") {
     return "The total is zero.";
   }
@@ -214,9 +214,9 @@ export function describeDiscrepancy(d: Discrepancy): string {
   }
 
   const direction = d.difference > 0 ? "more than" : "less than";
-  const amount = Math.abs(d.difference).toFixed(2);
+  const amount = `${currency === "INR" ? "Rs" : `${currency} `}${Math.abs(d.difference).toFixed(2)}`;
 
   return d.check === "line_items_sum"
-    ? `The subtotal is Rs${amount} ${direction} the line items add up to.`
-    : `The total is Rs${amount} ${direction} the subtotal plus taxes.`;
+    ? `The subtotal is ${amount} ${direction} the line items add up to.`
+    : `The total is ${amount} ${direction} the subtotal plus taxes.`;
 }
