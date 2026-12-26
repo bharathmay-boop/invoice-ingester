@@ -13,8 +13,8 @@ export const LIMITS = [
     why: "Close but unclear matches wait for a person. On real invoices, two different cartridges scored higher than two spellings of one stapler.",
   },
   {
-    title: "It will not save an invoice whose own figures disagree",
-    why: "An invoice that does not add up is marked and held for checking, not folded into a spend total.",
+    title: "It will not count an invoice whose own figures disagree.",
+    why: "An invoice that does not add up is saved marked, and stays out of spend totals until you accept it.",
   },
   {
     title: "It will not read a file that is not an invoice.",

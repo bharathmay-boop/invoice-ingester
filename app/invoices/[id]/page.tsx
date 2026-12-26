@@ -5,6 +5,11 @@ import { isValidSession, sessionCookie } from "@/lib/auth.ts";
 import { getInvoice } from "@/lib/invoices/queries.ts";
 import { isUuid } from "@/lib/invoices/filter.ts";
 import { TAGS } from "@/lib/contracts/tags.ts";
+import { HOLDS_INVOICE } from "@/lib/contracts/recompute.ts";
+import { STATE, stateOf, type InvoiceState } from "@/lib/invoices/next-step.ts";
+import { DEFAULT_TOLERANCE_RUPEES, describeDiscrepancy, validateArithmetic } from "@/lib/extract/validate.ts";
+import { getSetting } from "@/lib/settings/store.ts";
+import { NextStep } from "./next-step.tsx";
 import type { Tag } from "@/lib/contracts/variance.ts";
 import { formatDate, money, unitMoney } from "@/lib/format.ts";
 import {
@@ -18,13 +23,24 @@ import {
 import { Page, StatusBadge } from "../../ui.tsx";
 import { InvoiceOriginal } from "../../invoice-original.tsx";
 import { DemoNotice } from "../../demo-notice.tsx";
+import { SavedNotice } from "../../saved-notice.tsx";
+import { savedFrom } from "@/lib/save-ack.ts";
+import { Button } from "@/components/ui/button";
+import { changeLineItemAction } from "./line-item-actions.ts";
+import { listItemChoices } from "@/lib/queries.ts";
 
 export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Invoice" };
 
-export default async function InvoiceDetail({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function InvoiceDetail({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ saved?: string | string[] }>;
+}) {
+  const [{ id }, { saved }] = await Promise.all([params, searchParams]);
 
   // A bad id in the URL is a 404, not a crash.
   if (!isUuid(id)) notFound();
@@ -35,11 +51,46 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
   const jar = await cookies();
   const signedIn = await isValidSession(jar.get(sessionCookie.name)?.value);
   const dated = formatDate(invoice.invoice_date);
+  const items = signedIn ? await listItemChoices() : [];
+
+  const blocking = invoice.lines.filter((line) =>
+    line.finding_open && (HOLDS_INVOICE as readonly string[]).includes(line.variance_tag ?? ""),
+  );
+  const state = stateOf({ ...invoice, blocking: blocking.length });
+  const sentences: Record<InvoiceState, () => string | Promise<string>> = {
+    void: () => "Voided. It is not counted anywhere.",
+    disagrees: async () => {
+      // Worked out again from what was saved, so the reason is on the screen
+      // rather than only the fact.
+      const tolerance = (await getSetting<number>("rounding_tolerance")) ?? DEFAULT_TOLERANCE_RUPEES;
+      const problems = validateArithmetic(
+        {
+          invoice_number: invoice.invoice_number,
+          currency: invoice.currency,
+          subtotal: invoice.subtotal,
+          total: invoice.total,
+          taxes: invoice.taxes,
+          adjustments: invoice.adjustments,
+          taxes_read: true,
+          line_items: invoice.lines,
+        } as unknown as Parameters<typeof validateArithmetic>[0],
+        tolerance,
+      ).discrepancies.map((d) => describeDiscrepancy(d));
+      return problems.join(" ") || "This invoice was saved without passing its checks. Compare it with the original.";
+    },
+    paid: () => `Paid on ${formatDate(invoice.paid_on!)}.`,
+    held: () => `On hold: ${invoice.hold_reason}`,
+    finding: () =>
+      `On hold. ${blocking.length === 1 ? "One line disagrees" : `${blocking.length} lines disagree`} with the contract.`,
+    ready: () => "Everything checks out. Ready to pay.",
+  };
+  const sentence = await sentences[state]();
 
   return (
     <Page title={`Invoice ${invoice.invoice_number}`} lead={`${invoice.vendor_name}, ${dated}`}>
+      <SavedNotice invoiceId={savedFrom(saved)} />
       <div className="flex flex-wrap items-center gap-3">
-        <StatusBadge status={invoice.status} />
+        <StatusBadge status={invoice.status} state={STATE[state]} />
         {signedIn && (
           <InvoiceOriginal
             invoiceNumber={invoice.invoice_number}
@@ -53,6 +104,16 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
           {invoice.vendor_name}
         </Link>
       </div>
+
+      {signedIn && (
+        <NextStep
+          invoiceId={invoice.id}
+          state={state}
+          sentence={sentence}
+          reviewLine={state === "finding" ? blocking[0].id : null}
+          today={new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}
+        />
+      )}
 
       <h2 className="mt-8 text-lg font-semibold">Lines</h2>
       {invoice.lines.length === 0 ? (
@@ -86,6 +147,30 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
                     ) : (
                       <span className="text-xs opacity-60">Not matched to an item</span>
                     )}
+                    {signedIn && state !== "void" && (
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer opacity-70">Change item</summary>
+                        <form action={changeLineItemAction} className="mt-2 flex flex-wrap items-center gap-2">
+                          <input type="hidden" name="lineId" value={line.id} />
+                          <select
+                            name="itemId"
+                            aria-label={`Item for ${line.raw_description}`}
+                            defaultValue={line.item_id ?? "new"}
+                            className="border-input bg-background h-8 max-w-56 rounded-md border px-2"
+                          >
+                            <option value="new">New item: {line.raw_description}</option>
+                            {items.map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {item.name}
+                              </option>
+                            ))}
+                          </select>
+                          <Button type="submit" size="xs" variant="outline">
+                            Save
+                          </Button>
+                        </form>
+                      </details>
+                    )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {line.quantity}
@@ -101,6 +186,7 @@ export default async function InvoiceDetail({ params }: { params: Promise<{ id: 
                     {flagged && tag ? (
                       <Link href={`/findings/${line.id}`} className="text-xs underline underline-offset-4">
                         {tag.label}
+                        {!line.finding_open && ", accepted"}
                       </Link>
                     ) : tag ? (
                       <span className="text-xs opacity-60">{tag.label}</span>

@@ -90,6 +90,11 @@ export function MergeItem({
               undone.
             </DialogDescription>
           </DialogHeader>
+          {result && !result.ok && (
+            <p role="alert" className="text-destructive text-sm">
+              {result.message}
+            </p>
+          )}
           <DialogFooter>
             <Button variant="ghost" onClick={() => setAsking(false)}>
               Cancel

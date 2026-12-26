@@ -48,7 +48,7 @@ test("the rise is read from the words a contract uses", () => {
 
 test("the review screen is given the mismatches and shows them", async () => {
   const { readFileSync } = await import("node:fs");
-  assert.match(readFileSync("app/contracts/[id]/page.tsx", "utf8"), /escalation=\{checkEscalation\(contract\.rates, contract\.other_terms\)\}/);
+  assert.match(readFileSync("app/contracts/[id]/page.tsx", "utf8"), /escalation=\{checkEscalation\(\s*contract\.rates\.map\(/);
   assert.match(readFileSync("app/contracts/[id]/review.tsx", "utf8"), /escalation\.length > 0 &&/);
 });
 

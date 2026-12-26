@@ -9,6 +9,8 @@ import { UploadTabs } from "./upload-tabs.tsx";
 import { ContractDropzone } from "../contracts/contract-dropzone.tsx";
 import { CONTRACT_READER_SECRET } from "@/lib/contracts/read.ts";
 import { uploadKind } from "@/lib/upload-kind.ts";
+import { listWaitingDrafts } from "@/lib/drafts.ts";
+import { listUnsaved } from "@/lib/extract/claim.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +30,8 @@ export default async function Upload({
   const key = await describeSecret(SECRET_FOR[provider]);
   const ready = signedIn && key.present;
   const contractKey = await describeSecret(CONTRACT_READER_SECRET);
+  const waiting = signedIn ? await listWaitingDrafts() : [];
+  const unsaved = signedIn ? await listUnsaved() : [];
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
@@ -62,7 +66,27 @@ export default async function Upload({
                 , then come back.
               </Notice>
             )}
-            <Dropzone enabled={ready} estimate={estimate} />
+            <Dropzone enabled={ready} estimate={estimate} unsaved={unsaved} />
+            {waiting.length > 0 && (
+              <section className="mt-10">
+                <h2 className="text-sm font-medium">Waiting for your review</h2>
+                <ul className="mt-2 divide-y divide-black/10 text-sm dark:divide-white/15">
+                  {waiting.map((draft) => (
+                    <li key={draft.id}>
+                      <Link href={`/review/${draft.id}`} className="flex flex-wrap items-baseline justify-between gap-x-4 py-3">
+                        <span className="font-medium underline underline-offset-4">
+                          {draft.vendor_name ?? "Unnamed supplier"}, {draft.invoice_number ?? "no number"}
+                        </span>
+                        <span className="text-muted-foreground text-xs">
+                          {draft.file_name}
+                          {draft.first_page && `, page ${draft.first_page}`}
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
           </>
         }
         contracts={
@@ -77,7 +101,7 @@ export default async function Upload({
                   , then come back.
                 </Notice>
               )}
-              <ContractDropzone />
+              <ContractDropzone enabled={contractKey.present} />
               <p className="text-muted-foreground mt-4 text-sm">
                 Contracts are read in the background and wait on{" "}
                 <Link href="/contracts" className="underline">

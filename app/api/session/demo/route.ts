@@ -1,16 +1,22 @@
 import { NextResponse, type NextRequest } from "next/server.js";
 import { demoSessionFor, sessionCookie } from "@/lib/auth.ts";
+import { demoAllowed } from "@/lib/demo/access.ts";
 
 export const runtime = "nodejs";
 
 /**
- * Anyone can take a demo session. It costs nothing to issue and can only read
- * the seeded, invented data, since the proxy refuses its writes (#233).
- *
- * ponytail: no switch to turn this off. Production holds only demo data until
- * accounts (#174); the day it holds real invoices, this route has to go first.
+ * Anyone can take a demo session while the database holds only seeded,
+ * invented records. It can write nothing (#233), and it closes by itself once
+ * anything real is stored (#311).
  */
+export async function GET() {
+  return NextResponse.json({ open: await demoAllowed() });
+}
+
 export async function POST(request: NextRequest) {
+  if (!(await demoAllowed())) {
+    return NextResponse.json({ error: "The demo is closed." }, { status: 403 });
+  }
   const token = await demoSessionFor(request.cookies.get(sessionCookie.name)?.value);
   if (!token) return NextResponse.json({ error: "You are already signed in." }, { status: 409 });
 

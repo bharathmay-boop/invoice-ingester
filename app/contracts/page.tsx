@@ -81,17 +81,12 @@ export default async function Contracts() {
               </span>
             );
 
-            // Only a contract that has something to review is worth opening.
-            // A link to a page that says "still reading" teaches nothing.
+            // Every row opens: a waiting or failed one has things to do there too.
             return (
               <li key={contract.id} {...rowEnter(i)}>
-                {contract.status === "ready_for_review" || contract.status === "reviewed" ? (
-                  <Link href={`/contracts/${contract.id}`} className={`block ${LINK_FEEDBACK}`}>
-                    {row}
-                  </Link>
-                ) : (
-                  row
-                )}
+                <Link href={`/contracts/${contract.id}`} className={`block ${LINK_FEEDBACK}`}>
+                  {row}
+                </Link>
               </li>
             );
           })}

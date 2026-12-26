@@ -35,6 +35,7 @@ before(async () => {
     total numeric(14,2) NOT NULL DEFAULT 0,
     status text NOT NULL DEFAULT 'confirmed',
     blob_url text, content_type text, first_page integer,
+    paid_on date, hold_reason text,
     created_at timestamptz NOT NULL DEFAULT now())`);
   await db.query(`CREATE TABLE line_item (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -45,7 +46,9 @@ before(async () => {
     unit_price numeric(14,4) NOT NULL DEFAULT 0,
     amount numeric(14,2) NOT NULL DEFAULT 0,
     item_id uuid REFERENCES item (id),
-    variance_tag text)`);
+    variance_tag text,
+    finding_open boolean GENERATED ALWAYS AS (
+      variance_tag IS NOT NULL AND variance_tag <> 'matches_contract') STORED)`);
 });
 
 beforeEach(async () => {

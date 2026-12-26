@@ -93,7 +93,7 @@ export function formatDateShort(value: Date | string): string {
   return shortDate.format(typeof value === "string" ? new Date(value) : value);
 }
 
-export type InvoiceStatus = "pending" | "needs_review" | "confirmed";
+export type InvoiceStatus = "pending" | "needs_review" | "confirmed" | "void";
 
 /**
  * `needs_review` is a database value, not a phrase anyone says. Each status
@@ -117,6 +117,11 @@ export const STATUS: Record<
     label: "Checked",
     meaning: "The line items, taxes and total all agree.",
     tone: "good",
+  },
+  void: {
+    label: "Void",
+    meaning: "Voided. Not counted anywhere.",
+    tone: "neutral",
   },
 };
 

@@ -3,9 +3,14 @@ import { cookies } from "next/headers";
 import { sessionRole, sessionCookie } from "@/lib/auth.ts";
 import { query } from "@/lib/db.ts";
 import { upgradeStoredInvoice } from "@/lib/extract/stored.ts";
-import { originalHref, originalSrc } from "@/lib/original.ts";
+import { OriginalPane } from "../../original-pane.tsx";
 import type { ExtractedInvoice } from "@/lib/extract/schema.ts";
-import { describeDiscrepancy, isValidityWarning, type Discrepancy } from "@/lib/extract/validate.ts";
+import {
+  DEFAULT_TOLERANCE_RUPEES,
+  describeDiscrepancy,
+  type Discrepancy,
+} from "@/lib/extract/validate.ts";
+import { getSetting } from "@/lib/settings/store.ts";
 import { ReviewForm } from "./review-form.tsx";
 import { SavedNotice } from "../../saved-notice.tsx";
 import { savedFrom } from "@/lib/save-ack.ts";
@@ -55,6 +60,7 @@ export default async function Review({
   // not exist then. Brought up to the current shape here rather than left to
   // every screen that touches it.
   draft.extracted = upgradeStoredInvoice(draft.extracted);
+  const tolerance = (await getSetting<number>("rounding_tolerance")) ?? DEFAULT_TOLERANCE_RUPEES;
 
   // The next draft from the same file, so a batch can be walked without going
   // back to the upload list between invoices.
@@ -76,10 +82,6 @@ export default async function Review({
   if (!role) notFound();
   const demo = role === "demo";
 
-  const original = originalSrc(draft.blob_url);
-  // The browser's PDF viewer opens at a page given in the fragment, so the
-  // invoice being reviewed is the one on screen.
-  const atPage = originalHref(draft.blob_url, draft.content_type, draft.first_page);
   const pages =
     draft.first_page && draft.last_page && draft.last_page > draft.first_page
       ? `pages ${draft.first_page} to ${draft.last_page}`
@@ -111,40 +113,18 @@ export default async function Review({
       <div className="mt-8 grid gap-6 lg:grid-cols-2">
         <div className="lg:sticky lg:top-6 lg:self-start">
           <h2 className="text-sm font-medium">Original</h2>
-          <div className="border-border bg-muted/30 mt-3 overflow-hidden rounded-lg border">
-            {draft.content_type === "application/pdf" ? (
-              <object
-                // Keyed on the page: an <object> does not reload when only the
-                // fragment of its data changes.
-                key={atPage}
-                data={atPage}
-                type="application/pdf"
-                className="h-[70vh] w-full"
-                aria-label={`The original of ${draft.file_name}`}
-              >
-                <p className="p-6 text-sm">
-                  This browser will not display the PDF inline.{" "}
-                  <a href={atPage} className="underline">
-                    Open it in a new tab
-                  </a>
-                  .
-                </p>
-              </object>
-            ) : (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={original}
-                alt={`The original of ${draft.file_name}`}
-                className="max-h-[70vh] w-full object-contain"
-              />
-            )}
-          </div>
+          <OriginalPane
+            blobUrl={draft.blob_url}
+            contentType={draft.content_type}
+            firstPage={draft.first_page}
+            name={draft.file_name}
+          />
         </div>
 
         <div>
           <h2 className="text-sm font-medium">Extracted</h2>
           <p className="text-muted-foreground mt-1 text-xs">
-            Everything here is editable. Nothing is stored until you save.
+            Kept as a draft until you save it. It counts in your spend from then.
           </p>
           {readBy(draft.extraction_meta, draft.is_demo) && (
             <p className="text-muted-foreground mt-1 text-xs">{readBy(draft.extraction_meta, draft.is_demo)}</p>
@@ -156,10 +136,12 @@ export default async function Review({
             <ReviewForm
               draftId={draft.id}
               initial={draft.extracted}
-              problems={draft.discrepancies
-                .filter((d) => !isValidityWarning(d))
-                .map(describeDiscrepancy)}
-              warnings={draft.discrepancies.filter(isValidityWarning).map(describeDiscrepancy)}
+              tolerance={tolerance}
+              // Only what the figures cannot say for themselves: the screen
+              // recomputes the rest as they are corrected.
+              notes={draft.discrepancies
+                .filter((d) => d.check === "repeated_in_file" || d.check === "already_saved")
+                .map((d) => describeDiscrepancy(d))}
               nextHref={next ? `/review/${next.id}` : null}
             />
             </fieldset>

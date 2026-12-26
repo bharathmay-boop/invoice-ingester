@@ -3,10 +3,36 @@
 // regression in any of those would expose writes or settings while the token
 // tests carry on passing.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { readdir, readFile } from "node:fs/promises";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 process.env.SETTINGS_MASTER_KEY = Buffer.alloc(32, 5).toString("base64");
 process.env.ADMIN_PASSWORD = "a-long-enough-test-password";
+
+// The demo is only open over a database with nothing real in it (#311), so
+// these tests bring their own empty one.
+const configured = Boolean(process.env.DATABASE_URL);
+const skip = configured ? false : "no DATABASE_URL, run `vercel env pull`";
+const SCHEMA = `test_${Math.random().toString(36).slice(2, 10)}`;
+process.env.DATABASE_SCHEMA = SCHEMA;
+process.env.DATABASE_URL = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
+const db = configured ? await import("../lib/db.ts") : null;
+
+before(async () => {
+  if (!db) return;
+  await db.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
+  const dir = fileURLToPath(new URL("../db/migrations/", import.meta.url));
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.query(await readFile(dir + file, "utf8"));
+  }
+});
+
+after(async () => {
+  if (!db) return;
+  await db.query(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+  await db.pool.end();
+});
 
 const { NextRequest } = await import("next/server.js");
 const { proxy } = await import("../proxy.ts");
@@ -131,7 +157,7 @@ test("an expired session is treated as no session", async () => {
 const { mintDemoSession } = await import("../lib/auth.ts");
 const demo = await mintDemoSession();
 
-test("a demo session reads every page and API route except settings", async () => {
+test("a demo session reads every page and API route except settings", { skip }, async () => {
   for (const path of ["/items", "/vendors/abc", "/invoices", "/contracts/1", "/findings", "/api/original"]) {
     for (const method of READ_METHODS) {
       assert.equal(await status(path, method, demo), 200, `${method} ${path}`);
@@ -139,7 +165,7 @@ test("a demo session reads every page and API route except settings", async () =
   }
 });
 
-test("a demo session cannot write anything, route or server action", async () => {
+test("a demo session cannot write anything, route or server action", { skip }, async () => {
   // Server actions are POSTs to the page's own path, so a page path stands in
   // for every action on it.
   for (const path of ["/api/invoices", "/api/extract", "/api/upload", "/api/contracts/start", "/review/1", "/items/1", "/suggestions", "/settings"]) {
@@ -151,7 +177,7 @@ test("a demo session cannot write anything, route or server action", async () =>
   assert.deepEqual(await response.json(), { error: "The demo is read only." });
 });
 
-test("a demo session never sees settings, where the paid keys live", async () => {
+test("a demo session never sees settings, where the paid keys live", { skip }, async () => {
   const response = await proxy(request("/settings", "GET", demo));
   assert.equal(response.status, 307);
   assert.equal(new URL(response.headers.get("location") ?? "").pathname, "/");
@@ -217,7 +243,9 @@ test("every GET route handler is one that was checked to change nothing", () => 
   // guards itself like the cron sweep. Kimi K2.5 review on #250.
   const checked = [
     "app/api/contracts/sweep/route.ts", // cron only, behind CRON_SECRET
+    "app/api/invoices/csv/route.ts", // owner only, writes nothing
     "app/api/original/route.ts", // streams a stored file, writes nothing
+    "app/api/session/demo/route.ts", // says whether the demo is open, writes nothing
   ];
   const withGet = (readdirSync("app", { recursive: true }) as string[])
     .map((f) => `app/${f.replaceAll("\\", "/")}`)

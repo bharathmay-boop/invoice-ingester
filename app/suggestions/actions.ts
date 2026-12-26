@@ -62,6 +62,6 @@ export async function decideSuggestion(
 
   return {
     ok: true,
-    message: verdict === "accepted" ? "Linked." : "Left unlinked.",
+    message: verdict === "accepted" ? "Linked." : "Kept separate, as an item of its own.",
   };
 }

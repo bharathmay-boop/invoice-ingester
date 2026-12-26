@@ -359,3 +359,35 @@ test("only a contract that has been read can be confirmed", { skip }, async () =
     }
   }
 });
+
+test("sending a failed file again queues it, and the old copy is dropped", { skip }, async () => {
+  const digest = "d".repeat(64);
+  assert.deepEqual(await queue!.registerUpload("rates", "blob://first", digest), { kind: "new", discard: null });
+  assert.deepEqual(await queue!.registerUpload("rates", "blob://second", digest), {
+    kind: "duplicate",
+    discard: "blob://second",
+  });
+  await db!.query("UPDATE contract SET status = 'could_not_read', attempts = 2 WHERE digest = $1", [digest]);
+  assert.deepEqual(await queue!.registerUpload("rates", "blob://third", digest), {
+    kind: "requeued",
+    discard: "blob://third",
+  });
+  // The earlier duplicate's callback arriving late, after its file was dropped.
+  await db!.query("UPDATE contract SET status = 'could_not_read' WHERE digest = $1", [digest]);
+  await queue!.registerUpload("rates", "blob://second", digest);
+  const [row] = await db!.query<{ blob_url: string }>("SELECT blob_url FROM contract WHERE digest = $1", [digest]);
+  assert.equal(row.blob_url, "blob://first");
+  // The first callback delivered again must not delete the file in use.
+  assert.equal((await queue!.registerUpload("rates", "blob://first", digest)).discard, null);
+});
+
+test("only a contract that failed can be retried or removed", { skip }, async () => {
+  const id = await queued("retry me");
+  assert.equal(await queue!.requeue(id), false);
+  assert.equal(await queue!.removeFailed(id), null);
+  await db!.query("UPDATE contract SET status = 'could_not_read', attempts = 2 WHERE id = $1", [id]);
+  assert.equal(await queue!.requeue(id), true);
+  assert.equal((await statusOf(id)).status, "queued");
+  await db!.query("UPDATE contract SET status = 'could_not_read' WHERE id = $1", [id]);
+  assert.match((await queue!.removeFailed(id)) ?? "", /./);
+});

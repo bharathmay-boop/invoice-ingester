@@ -213,3 +213,57 @@ export async function recordRates(
 
   return rates.length;
 }
+
+/**
+ * Records an uploaded file. The same file again is one contract, but if the
+ * first attempt failed, sending it again is how a person asks for another go:
+ * a missing key or an empty balance fails on the first try and used to stay
+ * failed for good (#307). `discard` is the new copy when nothing will point at it.
+ */
+export async function registerUpload(
+  title: string,
+  blobUrl: string,
+  digest: string,
+): Promise<{ kind: "new" | "requeued" | "duplicate"; discard: string | null }> {
+  const inserted = await query(
+    `INSERT INTO contract (title, blob_url, content_type, digest, status)
+     VALUES ($1, $2, 'application/pdf', $3, 'queued')
+     ON CONFLICT (digest) DO NOTHING
+     RETURNING id`,
+    [title, blobUrl, digest],
+  );
+  if (inserted.length) return { kind: "new", discard: null };
+
+  // A failed contract is queued again against the file it already has. The new
+  // copy is the spare either way, so no repeated or late callback can point the
+  // row at a file that has been deleted.
+  const requeued = await query(
+    `UPDATE contract SET status = 'queued', attempts = 0, failure = NULL
+     WHERE digest = $1 AND status = 'could_not_read' RETURNING id`,
+    [digest],
+  );
+  const [kept] = await query<{ blob_url: string }>("SELECT blob_url FROM contract WHERE digest = $1", [digest]);
+  return {
+    kind: requeued.length ? "requeued" : "duplicate",
+    discard: kept?.blob_url === blobUrl ? null : blobUrl,
+  };
+}
+
+/** Another go at a contract that could not be read. */
+export async function requeue(id: string): Promise<boolean> {
+  const rows = await query(
+    `UPDATE contract SET status = 'queued', attempts = 0, failure = NULL
+     WHERE id = $1 AND status = 'could_not_read' RETURNING id`,
+    [id],
+  );
+  return rows.length > 0;
+}
+
+/** Deletes a contract that was never read. Returns its file, to delete too. */
+export async function removeFailed(id: string): Promise<string | null> {
+  const rows = await query<{ blob_url: string }>(
+    "DELETE FROM contract WHERE id = $1 AND status = 'could_not_read' RETURNING blob_url",
+    [id],
+  );
+  return rows[0]?.blob_url ?? null;
+}

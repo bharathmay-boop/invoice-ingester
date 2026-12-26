@@ -24,67 +24,69 @@ export async function coverageFor(
   // pool for a second one while the caller waits on the first.
   client?: Pick<PoolClient, "query">,
 ): Promise<Coverage> {
-  const query = client
-    ? async <T extends import("pg").QueryResultRow>(sql: string, params?: unknown[]) =>
-        (await client.query<T>(sql, params)).rows
-    : poolQuery;
-  // A line that never matched a catalogue item cannot be looked up at all, and
-  // has nothing said about it. Same treatment as an unmatched line everywhere
-  // else.
-  if (!itemId) return { kind: "no_contract" };
+  return (await coveragesFor(vendorId, [{ itemId, date: invoiceDate }], client))[0];
+}
 
-  const covering = await query<{
-    rate: number;
+/**
+ * The same answer for many lines of one supplier, in one query, so a re-check
+ * fits inside the save that caused it (#318). Answers come back in order.
+ */
+export async function coveragesFor(
+  vendorId: string,
+  lines: { itemId: string | null; date: string }[],
+  client?: Pick<PoolClient, "query">,
+): Promise<Coverage[]> {
+  if (!lines.length) return [];
+  // "Anything covered the date" includes a reviewed contract's own period, not
+  // only its rates. A contract with no rate card is ordinary, and it still
+  // covers its dates: an item it never prices is `not_priced`, where reading
+  // rates alone made it indistinguishable from no contract at all (#118). One
+  // reviewed before the period was stored has none, and is covered by its rates
+  // alone; counting it would light up every invoice from that supplier.
+  const sql = `
+    SELECT r.rate::float, r.unit, r.currency, r.effective_from, r.effective_to,
+      (EXISTS (SELECT 1 FROM contract_rate
+               WHERE reviewed AND vendor_id = $1 AND effective_from <= c.day
+                 AND (effective_to IS NULL OR effective_to >= c.day))
+       OR EXISTS (SELECT 1 FROM contract
+               WHERE status = 'reviewed' AND vendor_id = $1 AND effective_from <= c.day
+                 AND (effective_to IS NULL OR effective_to >= c.day))) AS in_force,
+      (EXISTS (SELECT 1 FROM contract_rate WHERE reviewed AND vendor_id = $1)
+       OR EXISTS (SELECT 1 FROM contract
+               WHERE status = 'reviewed' AND vendor_id = $1 AND effective_from IS NOT NULL)) AS ever
+    FROM unnest($2::uuid[], $3::date[]) WITH ORDINALITY AS c(item_id, day, n)
+    LEFT JOIN LATERAL (
+      -- Currency comes with the rate, not as an afterthought: the comparison
+      -- refuses a pair in two currencies, and it can only refuse what it is told.
+      SELECT rate, unit, currency, effective_from, effective_to
+      FROM contract_rate
+      WHERE reviewed AND vendor_id = $1 AND item_id = c.item_id
+        AND effective_from <= c.day AND (effective_to IS NULL OR effective_to >= c.day)
+      ORDER BY effective_from DESC, id
+      LIMIT 1
+    ) r ON true
+    ORDER BY c.n`;
+  const params = [vendorId, lines.map((l) => l.itemId), lines.map((l) => l.date)];
+  type Row = {
+    rate: number | null;
     unit: string | null;
     currency: string;
     effective_from: string;
     effective_to: string | null;
-  }>(
-    // Currency comes with the rate, not as an afterthought: the comparison
-    // refuses a pair in two currencies, and it can only refuse what it is told.
-    `SELECT rate::float, unit, currency, effective_from, effective_to
-     FROM contract_rate
-     WHERE reviewed AND vendor_id = $1 AND item_id = $2
-       AND effective_from <= $3::date
-       AND (effective_to IS NULL OR effective_to >= $3::date)
-     ORDER BY effective_from DESC
-     LIMIT 1`,
-    [vendorId, itemId, invoiceDate],
-  );
-  if (covering[0]) return { kind: "covered", rate: covering[0] };
+    in_force: boolean;
+    ever: boolean;
+  };
+  const rows = client ? (await client.query<Row>(sql, params)).rows : await poolQuery<Row>(sql, params);
 
-  // Nothing priced this item on this date. Which of the two remaining answers
-  // it is depends on whether anything at all covered the date.
-  //
-  // "Anything" includes a reviewed contract's own period, not only its rates.
-  // A contract with no rate card is ordinary, and it still covers its dates:
-  // an item it never prices is `not_priced`, where reading rates alone made it
-  // indistinguishable from no contract at all (#118).
-  const [{ n: inForce }] = await query<{ n: number }>(
-    `SELECT (SELECT count(*) FROM contract_rate
-             WHERE reviewed AND vendor_id = $1
-               AND effective_from <= $2::date
-               AND (effective_to IS NULL OR effective_to >= $2::date))
-          + (SELECT count(*) FROM contract
-             WHERE status = 'reviewed' AND vendor_id = $1
-               AND effective_from <= $2::date
-               AND (effective_to IS NULL OR effective_to >= $2::date)) AS n`,
-    [vendorId, invoiceDate],
-  );
-  if (Number(inForce) > 0) return { kind: "not_priced" };
-
-  // A reviewed contract's own period only counts once it is known. One reviewed
-  // before the period was stored has none, and is covered by its rates alone as
-  // it always was. A legacy contract with no rates has neither, and counting it
-  // would light up every invoice from that supplier as outside its period.
-  const [{ n: ever }] = await query<{ n: number }>(
-    `SELECT (SELECT count(*) FROM contract_rate WHERE reviewed AND vendor_id = $1)
-          + (SELECT count(*) FROM contract
-             WHERE status = 'reviewed' AND vendor_id = $1 AND effective_from IS NOT NULL) AS n`,
-    [vendorId],
-  );
-  // Contracts exist for this supplier, none covering this date. Billing after
-  // one lapsed is a real finding. No contracts at all is silence, or every
-  // invoice from every uncontracted supplier would light up.
-  return Number(ever) > 0 ? { kind: "outside_period" } : { kind: "no_contract" };
+  return rows.map(({ in_force, ever, rate, ...found }, i): Coverage => {
+    // A line that never matched a catalogue item cannot be looked up at all,
+    // and has nothing said about it.
+    if (!lines[i].itemId) return { kind: "no_contract" };
+    if (rate !== null) return { kind: "covered", rate: { ...found, rate } };
+    if (in_force) return { kind: "not_priced" };
+    // Contracts exist for this supplier, none covering this date. Billing after
+    // one lapsed is a real finding. No contracts at all is silence, or every
+    // invoice from every uncontracted supplier would light up.
+    return ever ? { kind: "outside_period" } : { kind: "no_contract" };
+  });
 }

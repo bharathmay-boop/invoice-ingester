@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { ACCEPT_ATTRIBUTE, MAX_INVOICES_PER_FILE, reject } from "@/lib/upload.ts";
+import { ACCEPT_ATTRIBUTE, MAX_BYTES, MAX_INVOICES_PER_FILE, reject } from "@/lib/upload.ts";
 import { capture } from "../analytics-provider.tsx";
 import type { Estimate } from "@/lib/extract/estimate.ts";
 import {
@@ -29,6 +29,8 @@ type Item = {
   drafts?: Draft[];
   /** When the current in-flight stage began, for the elapsed timer. */
   startedAt?: number;
+  /** Set when the file was read but not saved: reading it again is free. */
+  retryUrl?: string;
 };
 
 type Draft = { id: string; firstPage: number; lastPage: number; summary: string };
@@ -39,6 +41,9 @@ function money(amount: number): string {
 }
 
 const formatSpend = money;
+
+/** When a stage began. Only ever called from an event handler. */
+const clock = () => Date.now();
 
 function priceEach({ low, high, model }: Estimate): string {
   if (low === null || high === null) {
@@ -121,11 +126,29 @@ const STAGE_TEXT: Record<Stage, string> = {
   failed: "Failed",
 };
 
-export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Estimate }) {
+export function Dropzone({
+  enabled,
+  estimate,
+  unsaved = [],
+}: {
+  enabled: boolean;
+  estimate: Estimate;
+  /** Read earlier and not saved; offered again so a reload does not lose them. */
+  unsaved?: { url: string; name: string }[];
+}) {
   const router = useRouter();
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const [items, setItems] = useState<Item[]>([]);
+  const [items, setItems] = useState<Item[]>(() =>
+    unsaved.map((file) => ({
+      id: file.url,
+      name: file.name,
+      size: 0,
+      stage: "failed" as Stage,
+      note: "Read but not saved. Trying again costs nothing.",
+      retryUrl: file.url,
+    })),
+  );
   // What this session has actually spent, added up from what each call cost.
   const [spent, setSpent] = useState(0);
   // A batch big enough to be worth asking about, held until it is confirmed.
@@ -147,6 +170,54 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
       return;
     }
     void handle(chosen);
+  }
+
+  /** Reads a stored file into drafts. Also the retry, when only the save failed. */
+  async function read(id: string, url: string) {
+    try {
+      await attempt(id, url);
+    } catch (error) {
+      // A dropped connection must not leave a row spinning with no way back.
+      update(id, {
+        stage: "failed",
+        note: error instanceof Error ? error.message : "Something went wrong.",
+        retryUrl: url,
+      });
+    }
+  }
+
+  async function attempt(id: string, url: string) {
+    update(id, { stage: "extracting", startedAt: clock(), retryUrl: undefined });
+    const extracted = await fetch("/api/extract", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: url }),
+    });
+    const outcome = await extracted.json().catch(() => ({}));
+    if (typeof outcome.cost === "number") setSpent((total) => total + outcome.cost);
+    if (!extracted.ok) {
+      capture("upload_rejected", { not_an_invoice: outcome.notInvoice === true });
+      update(id, {
+        stage: outcome.notInvoice ? "not_invoice" : "failed",
+        note: outcome.error ?? "Extraction failed.",
+        retryUrl: outcome.retry ? url : undefined,
+      });
+      return;
+    }
+
+    const drafts: Draft[] = outcome.drafts ?? [];
+    capture("upload_extracted", { invoices: drafts.length, over_limit: outcome.overLimit === true });
+    update(id, {
+      stage: "ready",
+      drafts,
+      note:
+        drafts.length === 1
+          ? drafts[0].summary
+          : `${drafts.length} invoices found.` +
+            (outcome.overLimit
+              ? ` That is over the ${MAX_INVOICES_PER_FILE} per file limit. All were read, but split larger files next time.`
+              : ""),
+    });
   }
 
   async function handle(files: File[] | FileList | null) {
@@ -172,7 +243,7 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
       if (item.stage === "rejected") continue;
 
       try {
-        update(item.id, { stage: "uploading", startedAt: Date.now() });
+        update(item.id, { stage: "uploading", startedAt: clock() });
         capture("upload_started", { content_type: file.type, size_bytes: file.size });
         const body = new FormData();
         body.append("file", file);
@@ -184,36 +255,7 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
           continue;
         }
 
-        update(item.id, { stage: "extracting", startedAt: Date.now() });
-        const extracted = await fetch("/api/extract", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ url: result.url }),
-        });
-        const outcome = await extracted.json().catch(() => ({}));
-        if (typeof outcome.cost === "number") setSpent((total) => total + outcome.cost);
-        if (!extracted.ok) {
-          capture("upload_rejected", { not_an_invoice: outcome.notInvoice === true });
-          update(item.id, {
-            stage: outcome.notInvoice ? "not_invoice" : "failed",
-            note: outcome.error ?? "Extraction failed.",
-          });
-          continue;
-        }
-
-        const drafts: Draft[] = outcome.drafts ?? [];
-        capture("upload_extracted", { invoices: drafts.length, over_limit: outcome.overLimit === true });
-        update(item.id, {
-          stage: "ready",
-          drafts,
-          note:
-            drafts.length === 1
-              ? drafts[0].summary
-              : `${drafts.length} invoices found.` +
-                (outcome.overLimit
-                  ? ` That is over the ${MAX_INVOICES_PER_FILE} per file limit. All were read, but split larger files next time.`
-                  : ""),
-        });
+        await read(item.id, result.url);
       } catch (error) {
         update(item.id, {
           stage: "failed",
@@ -246,7 +288,7 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
           {enabled ? "Drop invoices here" : "Uploading needs a provider key"}
         </p>
         <p className="text-muted-foreground mt-1 text-sm">
-          PDF or image (JPEG, PNG, WebP), up to {MAX_INVOICES_PER_FILE} invoices per file.
+          PDF or image (JPEG, PNG, WebP), up to {MAX_INVOICES_PER_FILE} invoices and {MAX_BYTES / 1024 / 1024}MB per file.
           Several files at once is fine.
         </p>
         <p className="text-muted-foreground mt-2 text-xs">
@@ -334,6 +376,17 @@ export function Dropzone({ enabled, estimate }: { enabled: boolean; estimate: Es
                   >
                     {item.note}
                   </span>
+                )}
+                {item.retryUrl && (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="self-start"
+                    onClick={() => void read(item.id, item.retryUrl!).then(() => router.refresh())}
+                  >
+                    Try again
+                  </Button>
                 )}
               </span>
               <span className="flex items-center gap-3">

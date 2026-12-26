@@ -1,5 +1,6 @@
 import "server-only";
 import { pool } from "../db.ts";
+import { loadTolerance, lockVendorCheck, recomputeOn } from "../contracts/recompute.ts";
 
 export type Merged = {
   keptId: string;
@@ -29,9 +30,20 @@ export type MergeResult = ({ ok: true } & Merged) | MergeFailure;
 export async function mergeItems(keepId: string, mergeId: string): Promise<MergeResult> {
   if (keepId === mergeId) return { ok: false, reason: "same_item" };
 
+  const tolerance = await loadTolerance();
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+
+    // Both items' rates and purchases change what these suppliers' invoices say.
+    const { rows: affected } = await client.query<{ vendor_id: string }>(
+      `SELECT i.vendor_id FROM line_item li JOIN invoice i ON i.id = li.invoice_id WHERE li.item_id IN ($1, $2)
+       UNION SELECT vendor_id FROM contract_rate WHERE item_id IN ($1, $2) AND vendor_id IS NOT NULL
+       ORDER BY vendor_id`,
+      [keepId, mergeId],
+    );
+    // Suppliers before items, the order a change to one line takes them in.
+    for (const { vendor_id } of affected) await lockVendorCheck(client, vendor_id);
 
     // Locked in a fixed order, smallest id first, so two merges naming the
     // same pair from opposite sides cannot each hold what the other needs.
@@ -61,7 +73,18 @@ export async function mergeItems(keepId: string, mergeId: string): Promise<Merge
       [keepId, mergeId],
     );
 
+    // Contract rates hold on to the item, and its other names go with it. Its
+    // own name becomes one, so the next invoice that uses it finds this item.
+    await client.query("UPDATE contract_rate SET item_id = $1 WHERE item_id = $2", [keepId, mergeId]);
+    await client.query("UPDATE item_alias SET item_id = $1 WHERE item_id = $2", [keepId, mergeId]);
+    await client.query(
+      `INSERT INTO item_alias (item_id, alias, normalized_name)
+       SELECT $1, canonical_name, normalized_name FROM item WHERE id = $2
+       ON CONFLICT (normalized_name) DO NOTHING`,
+      [keepId, mergeId],
+    );
     await client.query("DELETE FROM item WHERE id = $1", [mergeId]);
+    for (const { vendor_id } of affected) await recomputeOn(client, vendor_id, tolerance);
     await client.query("COMMIT");
 
     return {

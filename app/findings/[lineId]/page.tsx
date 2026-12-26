@@ -9,6 +9,12 @@ import { STATE_ENTER } from "@/lib/reveal.ts";
 import { after } from "next/server.js";
 import { track } from "@/lib/analytics/server.ts";
 import { impactBucket } from "@/lib/analytics/value.ts";
+import { printedUnit } from "@/lib/units.ts";
+import { cookies } from "next/headers";
+import { Button } from "@/components/ui/button";
+import { isValidSession, sessionCookie } from "@/lib/auth.ts";
+import { isUuid } from "@/lib/invoices/filter.ts";
+import { acceptFinding } from "./actions.ts";
 
 export const dynamic = "force-dynamic";
 
@@ -22,16 +28,39 @@ export const dynamic = "force-dynamic";
  */
 export default async function Finding({ params }: { params: Promise<{ lineId: string }> }) {
   const { lineId } = await params;
+  // A bad id in the URL is a 404, not a database error.
+  if (!isUuid(lineId)) notFound();
   const finding = await getFinding(lineId);
   if (!finding) notFound();
+  const jar = await cookies();
+  const signedIn = await isValidSession(jar.get(sessionCookie.name)?.value);
+  const invoiceHref = `/invoices/${finding.invoice_id}`;
+
+  // An old link: the line has since been re-checked and agrees, or was voided.
+  if (!finding.variance_tag || finding.variance_tag === "matches_contract" || finding.invoice_status === "void") {
+    return (
+      <article className={STATE_ENTER}>
+        <p className="text-sm">This is no longer a finding.</p>
+        <Button asChild size="sm" className="mt-3">
+          <Link href={invoiceHref}>Open the invoice</Link>
+        </Button>
+      </article>
+    );
+  }
   after(() =>
     track("finding_opened", { tag: finding.variance_tag ?? "none", impact: impactBucket(finding.variance_impact) }),
   );
 
   const tag = TAGS[finding.variance_tag as Tag];
-  const over = finding.variance_contracted !== null
-    ? finding.unit_price - finding.variance_contracted
-    : null;
+  // Only when the check put a figure on it and both prices are per the same
+  // unit. The agreed rate is stored in its own unit, so anything else would be
+  // subtracting a price per kg from a price per g.
+  const sameUnit = printedUnit(finding.unit) === printedUnit(finding.contract_unit);
+  const agreedUnit = finding.contract_unit ?? finding.unit;
+  const over =
+    finding.variance_impact !== null && finding.variance_contracted !== null && sameUnit
+      ? finding.unit_price - finding.variance_contracted
+      : null;
 
   return (
     <article className={STATE_ENTER}>
@@ -63,7 +92,7 @@ export default async function Finding({ params }: { params: Promise<{ lineId: st
       {finding.variance_contracted !== null && (
         <dl className="mt-6 grid gap-x-8 gap-y-3 sm:grid-cols-2">
           <Row label="Billed" value={`${unitMoney(finding.unit_price, finding.currency)}${finding.unit ? ` per ${finding.unit}` : ""}`} />
-          <Row label="Contracted" value={`${unitMoney(finding.variance_contracted, finding.currency)}${finding.unit ? ` per ${finding.unit}` : ""}`} />
+          <Row label="Contracted" value={`${unitMoney(finding.variance_contracted, finding.currency)}${agreedUnit ? ` per ${agreedUnit}` : ""}`} />
           {over !== null && (
             <Row
               label="Difference"
@@ -108,11 +137,26 @@ export default async function Finding({ params }: { params: Promise<{ lineId: st
         </section>
       )}
 
-      <div className="mt-6 flex flex-wrap gap-2">
-        <Link
-          href={`/vendors/${finding.vendor_id}`}
-          className="border-border rounded-md border px-4 py-2 text-sm font-medium"
-        >
+      {finding.accepted_at && !finding.finding_open && (
+        <p className="mt-6 text-sm">Accepted on {formatDate(finding.accepted_at)}. It no longer holds the invoice.</p>
+      )}
+
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        {signedIn && (
+          <form action={acceptFinding}>
+            <input type="hidden" name="lineId" value={finding.line_id} />
+            <input type="hidden" name="accept" value={finding.finding_open ? "yes" : "no"} />
+            <input type="hidden" name="tag" value={finding.variance_tag} />
+            <input type="hidden" name="impact" value={finding.variance_impact ?? ""} />
+            <Button type="submit" size="sm" variant={finding.finding_open ? "default" : "outline"}>
+              {finding.finding_open ? "Accept this charge" : "Undo"}
+            </Button>
+          </form>
+        )}
+        <Button asChild size="sm" variant="outline">
+          <Link href={invoiceHref}>Open the invoice</Link>
+        </Button>
+        <Link href={`/vendors/${finding.vendor_id}`} className="px-2 text-sm underline underline-offset-4">
           Everything from this supplier
         </Link>
       </div>

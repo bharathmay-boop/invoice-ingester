@@ -13,16 +13,18 @@ import { normalizeAddress, normalizeName, normalizeTaxId } from "@/lib/vendors/n
 import { getThresholds } from "@/lib/items/match.ts";
 import { lockItemNames, saveLine } from "@/lib/items/save-line.ts";
 import { releaseDraft } from "@/lib/blob.ts";
+import { upsertInvoiceVendor } from "@/lib/vendors/upsert.ts";
+import { stillSeeded } from "@/lib/demo/untouched.ts";
 import { track } from "@/lib/analytics/server.ts";
-import { recomputeVariance } from "@/lib/contracts/recompute.ts";
+import { loadTolerance, lockVendorCheck, recomputeOn } from "@/lib/contracts/recompute.ts";
 
 export type SaveResult = { ok: false; message: string; duplicateId?: string } | null;
 
-async function requireSession() {
+/** A message rather than a throw: an expired session is not a crash (#321). */
+async function signedOut(): Promise<SaveResult> {
   const jar = await cookies();
-  if (!(await isValidSession(jar.get(sessionCookie.name)?.value))) {
-    throw new Error("Sign in to save invoices.");
-  }
+  if (await isValidSession(jar.get(sessionCookie.name)?.value)) return null;
+  return { ok: false, message: "Your session has ended. Sign in again, then save." };
 }
 
 /**
@@ -30,7 +32,8 @@ async function requireSession() {
  * invoice that is half written is worse than one that failed.
  */
 export async function confirmDraft(_previous: SaveResult, form: FormData): Promise<SaveResult> {
-  await requireSession();
+  const refused = await signedOut();
+  if (refused) return refused;
 
   const draftId = form.get("draftId");
   const payload = form.get("invoice");
@@ -80,10 +83,11 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     };
   }
 
+  // Read before a connection is held; see recomputeVariance.
+  const variance = await loadTolerance();
   const client = await pool.connect();
   let savedId: string;
   let blobUrl: string;
-  let recomputeFor = "";
   try {
     await client.query("BEGIN");
 
@@ -98,8 +102,9 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
       content_type: string;
       first_page: number | null;
       is_demo: boolean;
+      extracted: unknown;
     }>(
-      "SELECT blob_url, extraction_meta, content_type, first_page, is_demo FROM draft WHERE id = $1 FOR UPDATE",
+      "SELECT blob_url, extraction_meta, content_type, first_page, is_demo, extracted FROM draft WHERE id = $1 FOR UPDATE",
       [draftId],
     );
     if (!claimed.rows.length) {
@@ -109,36 +114,8 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     const draft = claimed.rows[0];
     blobUrl = draft.blob_url;
 
-    const vendor = invoice.tax_id
-      ? await client.query<{ id: string }>(
-          `INSERT INTO vendor
-             (tax_id, tax_id_kind, normalized_tax_id, name, normalized_name,
-              address, normalized_address)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           ON CONFLICT (tax_id_kind, normalized_tax_id) WHERE tax_id IS NOT NULL
-           DO UPDATE SET name = EXCLUDED.name
-           RETURNING id`,
-          [
-            invoice.tax_id,
-            invoice.tax_id_kind,
-            normalizedTaxId,
-            invoice.vendor_name,
-            normalizedName,
-            invoice.vendor_address,
-            normalizedAddress,
-          ],
-        )
-      : await client.query<{ id: string }>(
-          `INSERT INTO vendor
-             (name, normalized_name, address, normalized_address)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (normalized_name, normalized_address) WHERE tax_id IS NULL
-           DO UPDATE SET name = vendor.name
-           RETURNING id`,
-          [invoice.vendor_name, normalizedName, invoice.vendor_address, normalizedAddress],
-        );
-
-    const vendorId = vendor.rows[0].id;
+    const vendorId = await upsertInvoiceVendor(client, invoice);
+    const demoRecord = stillSeeded(draft, invoice);
 
     const saved = await client.query<{ id: string }>(
       `INSERT INTO invoice (vendor_id, invoice_number, invoice_date, currency,
@@ -161,20 +138,24 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
         // screens: how to render it, and which page this invoice starts on.
         draft.content_type,
         draft.first_page,
-        // The demo draft stays demo data once saved, so a reseed can remove it.
-        draft.is_demo,
+        // An untouched demo draft stays demo data, so a reseed can remove it.
+        demoRecord,
       ],
     );
     savedId = saved.rows[0].id;
 
     await lockItemNames(client, invoice.line_items.map((l) => l.description));
+    // Before the lines reference any item, the order a merge takes them in.
+    await lockVendorCheck(client, vendorId);
     for (const line of invoice.line_items) {
-      await saveLine(client, savedId, line, thresholds, { demo: draft.is_demo });
+      await saveLine(client, savedId, line, thresholds, { demo: demoRecord });
     }
 
     await client.query("DELETE FROM draft WHERE id = $1", [draftId]);
+    // Checked against whatever this supplier agreed to, and saved with the
+    // invoice or not at all (#318).
+    await recomputeOn(client, vendorId, variance);
     await client.query("COMMIT");
-    recomputeFor = vendorId;
   } catch (error) {
     await client.query("ROLLBACK");
 
@@ -213,11 +194,6 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
     client.release();
   }
 
-  // Checked against whatever this supplier agreed to, now that the lines
-  // exist. Only reviewed rates are visible to the lookup, so a vendor with no
-  // confirmed contract gets no tags and no delay worth noticing.
-  if (recomputeFor) await recomputeVariance(recomputeFor);
-
   // Sent here rather than from the click, so the event means an invoice was
   // saved rather than that someone tried.
   await track("invoice_saved", {
@@ -233,7 +209,8 @@ export async function confirmDraft(_previous: SaveResult, form: FormData): Promi
 }
 
 export async function discardDraft(_previous: SaveResult, form: FormData): Promise<SaveResult> {
-  await requireSession();
+  const refused = await signedOut();
+  if (refused) return refused;
   const draftId = form.get("draftId");
   if (typeof draftId !== "string") return { ok: false, message: "Nothing to discard." };
 

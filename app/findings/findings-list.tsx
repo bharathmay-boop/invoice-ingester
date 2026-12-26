@@ -96,6 +96,9 @@ export function FindingsList({ findings, totals }: { findings: FindingRow[]; tot
 
 function Rows({ findings }: { findings: FindingRow[] }) {
   const pathname = usePathname();
+  // Carried along, or opening a finding drops the filter it was found under.
+  const tag = useSearchParams().get("tag");
+  const query = tag ? `?tag=${tag}` : "";
   return (
     <ul className="divide-y divide-black/10 dark:divide-white/15">
       {findings.map((finding, i) => {
@@ -104,7 +107,7 @@ function Rows({ findings }: { findings: FindingRow[] }) {
         return (
           <li key={finding.line_id} {...rowEnter(i)}>
             <Link
-              href={`/findings/${finding.line_id}`}
+              href={`/findings/${finding.line_id}${query}`}
               className={`flex items-baseline justify-between gap-3 rounded-md px-2 py-3 ${LINK_FEEDBACK} ${
                 here ? "bg-black/5 dark:bg-white/10" : ""
               }`}

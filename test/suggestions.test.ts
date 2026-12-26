@@ -2,6 +2,8 @@
 // and the link. A test schema rather than the live one, so a run cannot touch
 // real invoices.
 import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 
 const configured = Boolean(process.env.DATABASE_URL);
@@ -9,6 +11,7 @@ const skip = configured ? false : "no DATABASE_URL, run `vercel env pull`";
 
 const SCHEMA = `test_${Math.random().toString(36).slice(2, 10)}`;
 process.env.DATABASE_SCHEMA = SCHEMA;
+process.env.SETTINGS_MASTER_KEY ??= Buffer.alloc(32, 5).toString("base64");
 process.env.DATABASE_URL = process.env.DATABASE_URL_UNPOOLED ?? process.env.DATABASE_URL;
 
 const db = configured ? await import("../lib/db.ts") : null;
@@ -17,21 +20,20 @@ const suggestions = configured ? await import("../lib/items/suggestions.ts") : n
 before(async () => {
   if (!db) return;
   await db.query(`CREATE SCHEMA IF NOT EXISTS ${SCHEMA}`);
-  await db.query(`CREATE TABLE item (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    canonical_name text NOT NULL)`);
-  await db.query(`CREATE TABLE line_item (
-    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    raw_description text NOT NULL,
-    item_id uuid REFERENCES item (id),
-    match_confidence numeric(4,3))`);
-  await db.query(`CREATE TABLE match_suggestion (
-    line_item_id uuid PRIMARY KEY REFERENCES line_item (id) ON DELETE CASCADE,
-    item_id uuid NOT NULL REFERENCES item (id) ON DELETE CASCADE,
-    score numeric(4,3) NOT NULL,
-    decision text CHECK (decision IN ('accepted', 'rejected')),
-    created_at timestamptz NOT NULL DEFAULT now(),
-    decided_at timestamptz)`);
+  // The real schema: these paths now re-check contracts, which reads most of it.
+  const dir = fileURLToPath(new URL("../db/migrations/", import.meta.url));
+  for (const file of (await readdir(dir)).filter((f) => f.endsWith(".sql")).sort()) {
+    await db.query(await readFile(dir + file, "utf8"));
+  }
+  // Lines here are written bare; they all belong to one invoice.
+  const [v] = await db.query<{ id: string }>("INSERT INTO vendor (name, normalized_name) VALUES ('v','v') RETURNING id");
+  const [i] = await db.query<{ id: string }>(
+    "INSERT INTO invoice (vendor_id, invoice_number, invoice_date, subtotal, total, status) VALUES ($1,'1','2026-05-01',0,0,'confirmed') RETURNING id",
+    [v.id],
+  );
+  await db.query(`ALTER TABLE line_item ALTER invoice_id SET DEFAULT '${i.id}',
+    ALTER quantity SET DEFAULT 1, ALTER unit_price SET DEFAULT 1, ALTER amount SET DEFAULT 1`);
+  await db.query("ALTER TABLE item ALTER normalized_name SET DEFAULT gen_random_uuid()::text");
 });
 
 after(async () => {
@@ -80,7 +82,7 @@ test("accepting links the line and keeps the score it was accepted at", { skip }
   assert.ok(row.decided_at, "a decision records when it was made");
 });
 
-test("rejecting records the answer and leaves the line alone", { skip }, async () => {
+test("rejecting records the answer and gives the line an item of its own", { skip }, async () => {
   const { lineId } = await waiting();
   assert.deepEqual(await suggestions!.applyDecision(lineId, "rejected"), {
     ok: true,
@@ -88,7 +90,8 @@ test("rejecting records the answer and leaves the line alone", { skip }, async (
   });
 
   const [line] = await lineRow(lineId);
-  assert.equal(line.item_id, null, "a rejected line stays unlinked");
+  const [own] = await db!.query<{ canonical_name: string }>("SELECT canonical_name FROM item WHERE id = $1", [line.item_id]);
+  assert.equal(own.canonical_name, "Stapler HD45");
   assert.equal(line.match_confidence, null);
 
   // Recorded so the queue does not ask again tomorrow.
@@ -110,7 +113,7 @@ test("a second answer to the same question is refused", { skip }, async () => {
 
   // And the first answer stands: the late one cannot link what was rejected.
   const [line] = await lineRow(lineId);
-  assert.equal(line.item_id, null);
+  assert.notEqual((await db!.query<{ canonical_name: string }>("SELECT canonical_name FROM item WHERE id = $1", [line.item_id]))[0].canonical_name, "Stapler HD-45");
 });
 
 test("two tabs answering at once, only one wins", { skip }, async () => {
@@ -128,5 +131,6 @@ test("two tabs answering at once, only one wins", { skip }, async () => {
     [lineId],
   );
   const [line] = await lineRow(lineId);
-  assert.equal(line.item_id === null, row.decision === "rejected");
+  const [on] = await db!.query<{ canonical_name: string }>("SELECT canonical_name FROM item WHERE id = $1", [line.item_id]);
+  assert.equal(on.canonical_name, row.decision === "rejected" ? "Stapler HD45" : "Stapler HD-45");
 });

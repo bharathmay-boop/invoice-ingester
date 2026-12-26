@@ -43,8 +43,10 @@ const FILLER_TOKEN = new Set(FILLER);
 
 export function normalize(description: string): string {
   const flattened = description
+    .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^a-z0-9.]+/g, " ")
+    // Letters of any script: an ASCII-only class erased a Hindi name whole (#312).
+    .replace(/[^\p{L}\p{M}\p{N}.]+/gu, " ")
     .replace(/(\d)\.(?!\d)/g, "$1 ")
     .replace(/(^|\s)\.+|\.+(\s|$)/g, " ");
 
@@ -62,5 +64,11 @@ export function normalize(description: string): string {
   // Sorted, so word order cannot change the key. pg_trgm is already close to
   // order insensitive; sorting makes that guaranteed rather than incidental,
   // and the readable form of an item lives in item.canonical_name anyway.
-  return tokens.sort().join(" ");
+  // A name made only of container words or symbols keeps itself. An empty key
+  // would make every such product the same item.
+  return (
+    tokens.sort().join(" ") ||
+    flattened.split(/\s+/).filter(Boolean).sort().join(" ") ||
+    description.toLowerCase().trim()
+  );
 }

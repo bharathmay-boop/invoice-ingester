@@ -20,7 +20,6 @@ import { getProvider, MODEL_SETTING, PROVIDER_LABEL } from "@/lib/extract/provid
 import { DEFAULT_OPENROUTER_MODEL, formatCost, listModels } from "@/lib/extract/models.ts";
 import { getSetting } from "@/lib/settings/store.ts";
 import { ModelPicker } from "./model-picker.tsx";
-import { Pending } from "./pending.tsx";
 import { ProviderSettings, type ProviderView } from "./provider-settings.tsx";
 import { ConsentChoices } from "../consent-banner.tsx";
 
@@ -304,14 +303,11 @@ export default async function Settings() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-muted-foreground text-sm">
-                Reset and export run from the command line for now:{" "}
-                <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">
-                  npm run seed
-                </code>
+              <p className="text-sm">
+                <a href="/api/invoices/csv" className="underline underline-offset-4">
+                  Download every invoice as CSV
+                </a>
               </p>
-              <Separator />
-              <Pending issue={19} what="CSV export and a reset button" />
             </CardContent>
           </Card>
         </TabsContent>

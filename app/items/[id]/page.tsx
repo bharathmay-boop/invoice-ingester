@@ -109,7 +109,9 @@ export default async function ItemDetail({
             {item.purchases.map((purchase) => (
               <tr key={`${purchase.invoice_id}-${purchase.raw_description}`}>
                 <td className="py-2 pr-4 whitespace-nowrap">
-                  {formatDate(purchase.invoice_date)}
+                  <Link href={`/invoices/${purchase.invoice_id}`} className="underline underline-offset-4">
+                    {formatDate(purchase.invoice_date)}
+                  </Link>
                   {purchase.status !== "confirmed" && (
                     <span className="ml-2">
                       <StatusBadge status={purchase.status} />
@@ -185,7 +187,7 @@ function CurrencySummary({ purchases }: { purchases: PurchaseRow[] }) {
       <h2 className="mb-3 text-sm font-medium">{currency}</h2>
       <div className="grid gap-3 sm:grid-cols-3">
         <Stat
-          label="Total paid"
+          label="Total billed"
           value={moneyRounded(spend, currency)}
           note={`${purchases.length} ${purchases.length === 1 ? "purchase" : "purchases"}, ${new Set(purchases.map((purchase) => purchase.vendor_id)).size} vendors`}
         />

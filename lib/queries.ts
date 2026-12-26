@@ -134,12 +134,10 @@ export function listItems(search?: string): Promise<ItemRow[]> {
     SELECT it.id, it.canonical_name, coalesce(i.currency, 'INR') AS currency,
            count(li.id) FILTER (WHERE ${CONFIRMED})::int AS purchases,
            coalesce(sum(li.amount) FILTER (WHERE ${CONFIRMED}), 0)::float AS spend,
-           (
-             SELECT l2.unit_price::float
-             FROM line_item l2 JOIN invoice i2 ON i2.id = l2.invoice_id
-             WHERE l2.item_id = it.id AND i2.status = 'confirmed'
-             ORDER BY i2.invoice_date DESC LIMIT 1
-           ) AS latest_price
+           -- From this row's own currency: the latest price overall could be
+           -- in another one (#321).
+           (array_agg(li.unit_price::float ORDER BY i.invoice_date DESC)
+              FILTER (WHERE i.status = 'confirmed'))[1] AS latest_price
     FROM item it
     LEFT JOIN line_item li ON li.item_id = it.id
     LEFT JOIN invoice i ON i.id = li.invoice_id
@@ -182,7 +180,7 @@ export async function getItem(id: string) {
      FROM line_item li
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
-     WHERE li.item_id = $1
+     WHERE li.item_id = $1 AND i.status <> 'void'
      ORDER BY i.invoice_date DESC`,
     [id],
   );
@@ -257,14 +255,17 @@ export function listSuggestions(): Promise<SuggestionRow[]> {
      JOIN item it ON it.id = s.item_id
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
-     WHERE s.decision IS NULL
+     WHERE s.decision IS NULL AND i.status <> 'void'
      ORDER BY s.created_at`,
   );
 }
 
 export function countWaitingSuggestions(): Promise<{ n: number }[]> {
   return query<{ n: number }>(
-    "SELECT count(*)::int AS n FROM match_suggestion WHERE decision IS NULL",
+    `SELECT count(*)::int AS n FROM match_suggestion s
+     JOIN line_item li ON li.id = s.line_item_id
+     JOIN invoice i ON i.id = li.invoice_id
+     WHERE s.decision IS NULL AND i.status <> 'void'`,
   );
 }
 
@@ -301,6 +302,7 @@ export type ContractDetail = {
   title: string;
   status: string;
   failure: string | null;
+  vendor_id: string | null;
   vendor_name: string | null;
   blob_url: string;
   content_type: string;
@@ -310,8 +312,8 @@ export type ContractDetail = {
   other_terms: { kind: string; label: string; summary: string; page: number | null; quote: string | null }[];
   // The period a reviewer confirmed. Null before review, and for contracts
   // reviewed before it was stored, which are covered by their rates alone.
-  effective_from: Date | string | null;
-  effective_to: Date | string | null;
+  effective_from: string | null;
+  effective_to: string | null;
   created_at: string;
 };
 
@@ -319,7 +321,7 @@ export async function getContract(id: string) {
   const rows = await query<ContractDetail>(
     `SELECT c.id, c.title, c.status, c.failure, v.name AS vendor_name,
             c.blob_url, c.content_type, c.extraction, c.extraction_meta, c.other_terms, c.created_at,
-            c.effective_from, c.effective_to
+            c.vendor_id, c.effective_from::text, c.effective_to::text
      FROM contract c LEFT JOIN vendor v ON v.id = c.vendor_id
      WHERE c.id = $1`,
     [id],
@@ -355,11 +357,11 @@ export async function getContract(id: string) {
 }
 
 /** Suppliers to pick from when confirming a contract, most used first. */
-export function listVendorChoices(): Promise<{ id: string; name: string }[]> {
-  return query<{ id: string; name: string }>(
-    `SELECT v.id, v.name FROM vendor v
+export function listVendorChoices(): Promise<{ id: string; name: string; tax_id: string | null }[]> {
+  return query<{ id: string; name: string; tax_id: string | null }>(
+    `SELECT v.id, v.name, v.tax_id FROM vendor v
      LEFT JOIN invoice i ON i.vendor_id = v.id
-     GROUP BY v.id, v.name
+     GROUP BY v.id, v.name, v.tax_id
      ORDER BY count(i.id) DESC, v.name`,
   );
 }
@@ -419,8 +421,8 @@ export function listFindings(tag?: string): Promise<FindingRow[]> {
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
      LEFT JOIN item it ON it.id = li.item_id
-     WHERE li.variance_tag IS NOT NULL
-       AND li.variance_tag <> 'matches_contract'
+     WHERE li.finding_open
+       AND i.status <> 'void'
        AND ($1::text IS NULL OR li.variance_tag = $1)
      ORDER BY abs(coalesce(li.variance_impact, 0)) DESC, i.invoice_date DESC`,
     [tag ?? null],
@@ -436,7 +438,8 @@ export function findingTotals(): Promise<
             coalesce(sum(li.variance_impact), 0)::float AS total,
             count(*)::int AS lines
      FROM line_item li JOIN invoice i ON i.id = li.invoice_id
-     WHERE li.variance_tag IS NOT NULL AND li.variance_tag <> 'matches_contract'
+     WHERE li.finding_open
+       AND i.status <> 'void'
      GROUP BY i.currency, li.variance_tag
      ORDER BY i.currency, abs(coalesce(sum(li.variance_impact), 0)) DESC`,
   );
@@ -447,12 +450,20 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
   source_page: number | null;
   source_quote: string | null;
   contract_id: string | null;
+  contract_unit: string | null;
+  invoice_status: string;
+  accepted_at: Date | null;
+  finding_open: boolean;
 }) | null> {
   const rows = await query<FindingRow & {
     contract_title: string | null;
     source_page: number | null;
     source_quote: string | null;
     contract_id: string | null;
+    contract_unit: string | null;
+    invoice_status: string;
+    accepted_at: Date | null;
+    finding_open: boolean;
   }>(
     `SELECT li.id AS line_id, i.id AS invoice_id, i.invoice_number, i.invoice_date,
             v.id AS vendor_id, v.name AS vendor_name,
@@ -461,7 +472,8 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
             li.variance_tag, li.variance_contracted::float, li.variance_impact::float,
             li.variance_reason,
             c.title AS contract_title, c.id AS contract_id,
-            r.source_page, r.source_quote
+            r.source_page, r.source_quote, r.unit AS contract_unit,
+            i.status AS invoice_status, li.accepted_at, li.finding_open
      FROM line_item li
      JOIN invoice i ON i.id = li.invoice_id
      JOIN vendor v ON v.id = i.vendor_id
@@ -472,6 +484,7 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
           AND (r.effective_to IS NULL OR r.effective_to >= i.invoice_date)
      LEFT JOIN contract c ON c.id = r.contract_id
      WHERE li.id = $1
+     ORDER BY r.effective_from DESC, r.id
      LIMIT 1`,
     [lineId],
   );
@@ -481,7 +494,8 @@ export async function getFinding(lineId: string): Promise<(FindingRow & {
 /** How many findings are waiting, for the count beside a vendor or an invoice. */
 export function countFindings(): Promise<{ n: number }[]> {
   return query<{ n: number }>(
-    `SELECT count(*)::int AS n FROM line_item
-     WHERE variance_tag IS NOT NULL AND variance_tag <> 'matches_contract'`,
+    `SELECT count(*)::int AS n FROM line_item li JOIN invoice i ON i.id = li.invoice_id
+     WHERE li.finding_open
+       AND i.status <> 'void'`,
   );
 }

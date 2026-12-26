@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { startTransition, useActionState, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,7 +39,8 @@ type Props = {
   contractId: string;
   blobUrl: string;
   pageNote: "scan" | "unmatched" | null;
-  vendors: { id: string; name: string }[];
+  vendors: { id: string; name: string; tax_id: string | null }[];
+  chosenVendorId: string | null;
   suggested: { name: string; address: string | null; taxId: string | null; taxIdKind: string | null };
   period: { from: string | null; to: string | null };
   rates: Rate[];
@@ -49,6 +50,19 @@ type Props = {
   /** Rates the stated escalation rule does not produce (#153). */
   escalation: EscalationMismatch[];
 };
+
+/**
+ * Submits without `action=`, which would make React reset every field once the
+ * action returns, a refusal included, and put the supplier back to the guess
+ * (#308).
+ */
+function keepValues(send: (data: FormData) => void) {
+  return (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    startTransition(() => send(data));
+  };
+}
 
 /**
  * The contract on the left, what was read out of it on the right.
@@ -67,6 +81,7 @@ export function ContractReview({
   blobUrl,
   pageNote,
   vendors,
+  chosenVendorId,
   suggested,
   period,
   rates,
@@ -112,7 +127,7 @@ export function ContractReview({
       </div>
 
       <div>
-        <form id="confirm-form" action={confirm} className="flex flex-col gap-4">
+        <form id="confirm-form" onSubmit={keepValues(confirm)} className="flex flex-col gap-4">
           <input type="hidden" name="contractId" value={contractId} />
 
           <fieldset className="flex flex-col gap-3">
@@ -130,12 +145,13 @@ export function ContractReview({
               <select
                 id="vendorId"
                 name="vendorId"
-                defaultValue={defaultVendorId(vendors, suggested.name)}
+                defaultValue={chosenVendorId ?? defaultVendorId(vendors, suggested.name)}
                 className="border-input bg-background h-9 rounded-md border px-3 text-sm"
               >
                 {vendors.map((vendor) => (
                   <option key={vendor.id} value={vendor.id}>
                     {vendor.name}
+                  {vendor.tax_id && ` (${vendor.tax_id})`}
                   </option>
                 ))}
                 <option value="new">
@@ -287,6 +303,8 @@ function RateRow({
   // default, which is not a decision. It becomes one when the reviewer changes
   // something, says so with the button below, or had already saved a choice.
   const [decided, setDecided] = useState(rate.item_id !== null || rate.new_item_name !== null);
+  const [price, setPrice] = useState(String(rate.rate));
+  const [unit, setUnit] = useState(rate.unit ?? "");
   const pick = (value: string) => {
     setChoice(value);
     setDecided(true);
@@ -301,9 +319,9 @@ function RateRow({
         type="hidden"
         name="decision"
         form="confirm-form"
-        value={JSON.stringify({ rateId: rate.id, choice, name: newName, explicit: decided })}
+        value={JSON.stringify({ rateId: rate.id, choice, name: newName, explicit: decided, rate: price, unit })}
       />
-      <form action={amend} className="flex flex-col gap-2">
+      <form onSubmit={keepValues(amend)} className="flex flex-col gap-2">
         <input type="hidden" name="contractId" value={contractId} />
         <input type="hidden" name="rateId" value={rate.id} />
 
@@ -338,7 +356,8 @@ function RateRow({
             <Input
               id={`rate-${rate.id}`}
               name="rate"
-              defaultValue={rate.rate}
+              value={price}
+              onChange={(event) => setPrice(event.target.value)}
               inputMode="decimal"
               className="w-28"
             />
@@ -350,7 +369,8 @@ function RateRow({
             <Input
               id={`unit-${rate.id}`}
               name="unit"
-              defaultValue={rate.unit ?? ""}
+              value={unit}
+              onChange={(event) => setUnit(event.target.value)}
               className="w-24"
             />
           </div>

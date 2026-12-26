@@ -1,4 +1,8 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { contractOutcome } from "@/lib/contracts/reopen.ts";
+import { reopenContractAction } from "./state-actions.ts";
 import { cookies } from "next/headers";
 import { sessionRole, sessionCookie } from "@/lib/auth.ts";
 import { getContract } from "@/lib/queries.ts";
@@ -15,6 +19,8 @@ import { readBy } from "@/lib/read-by.ts";
 import { checkEscalation } from "@/lib/contracts/escalation.ts";
 import { track } from "@/lib/analytics/server.ts";
 import { after } from "next/server.js";
+import { isUuid } from "@/lib/invoices/filter.ts";
+import { ContractState } from "./contract-state.tsx";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +41,7 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
   if (!role) notFound();
   const demo = role === "demo";
 
+  if (!isUuid(id)) notFound();
   const contract = await getContract(id);
   if (!contract) notFound();
 
@@ -83,15 +90,29 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
           contractId={contract.id}
           blobUrl={contract.blob_url}
           pageNote={pageNote(contract.extraction_meta?.text_layer, contract.rates)}
-          escalation={checkEscalation(contract.rates, contract.other_terms)}
+          // An undated rate takes the contract's period, which is what the
+          // escalation rule is counted from.
+          escalation={checkEscalation(
+            contract.rates.map((rate) => ({
+              ...rate,
+              effective_from: rate.effective_from ?? read.effective_from ?? null,
+              effective_to: rate.effective_to ?? read.effective_to ?? null,
+            })),
+            contract.other_terms,
+          )}
           vendors={vendors}
+          // A reopened contract starts from what was confirmed, not the guess.
+          chosenVendorId={contract.vendor_id}
           suggested={{
             name: read.vendor_name ?? contract.title,
             address: read.vendor_address ?? null,
             taxId: read.tax_id ?? null,
             taxIdKind: read.tax_id_kind ?? null,
           }}
-          period={{ from: read.effective_from ?? null, to: read.effective_to ?? null }}
+          period={{
+            from: contract.effective_from ?? read.effective_from ?? null,
+            to: contract.effective_from ? contract.effective_to : (read.effective_to ?? null),
+          }}
           rates={contract.rates}
           items={items}
           near={near}
@@ -101,6 +122,19 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
     );
   }
 
+  if (contract.status !== "reviewed") {
+    return (
+      <Page title={contract.title} lead={`Added ${formatDate(contract.created_at)}`}>
+        <fieldset disabled={demo} className="min-w-0">
+          <ContractState contractId={contract.id} status={contract.status} failure={contract.failure} />
+        </fieldset>
+      </Page>
+    );
+  }
+
+  const outcome = await contractOutcome(contract.id);
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
   return (
     <Page
       title={contract.title}
@@ -109,6 +143,31 @@ export default async function Contract({ params }: { params: Promise<{ id: strin
       {/* Keyed on the status, so the confirmed view arrives rather than
           appearing in place of the review screen (#248). */}
       <div key={contract.status} className={STATE_ENTER}>
+      <section className="border-border mb-8 rounded-lg border p-4 text-sm">
+        <p>
+          {outcome.invoices === 0
+            ? "No invoices from this supplier are stored yet. Each one is checked as it is saved."
+            : `${count(outcome.invoices, "invoice")} from this supplier checked, ${
+                outcome.findings ? `${count(outcome.findings, "open finding")}.` : "nothing to query."
+              }`}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {outcome.findings > 0 && (
+            <Button asChild size="sm">
+              <Link href="/findings">See findings</Link>
+            </Button>
+          )}
+          <form action={reopenContractAction}>
+            <input type="hidden" name="contractId" value={contract.id} />
+            <Button type="submit" size="sm" variant="outline" disabled={demo}>
+              Reopen to change
+            </Button>
+          </form>
+        </div>
+        <p className="text-muted-foreground mt-2 text-xs">
+          While reopened, invoices are not checked against it. Confirm it again to turn the check back on.
+        </p>
+      </section>
       {contract.effective_from && (
         <section>
           <h2 className="text-sm font-medium">Period covered</h2>
